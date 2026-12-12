@@ -8,7 +8,9 @@ import {dailyHadiths} from './dailyHadith';
 import {storyEpisodes} from './storyEpisodes';
 import {countryCodes} from './countryCodes';
 import {mediaCatalog} from './mediaCatalog';
-import {channels as baseChannels, adhkar, Channel} from './radio';
+import {channels as baseChannels, Channel} from './radio';
+import {dhikrCategories as adhkar} from './worshipDhikr';
+import {PersonalDuas,WorshipLog,ZakatCalculator,MosqueMap,usePersonalDuas,DuaPrefsContext} from './worshipTools';
 import {compassHeading, CompassEvent, kaba, norm, qibla} from './compass';
 import banner from './photos/cover.jpg';
 
@@ -603,36 +605,24 @@ function Tasbih() {
     </>;
 }
 
-function todayKey() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+const dhikrName={morning:'أذكار الصباح',evening:'أذكار المساء',sleep:'أذكار النوم'} as const;
 function Adhkar() {
-    const [state, setState, saved] = useLocalState<{ date: string; morning: number[]; evening: number[] }>('yr-adhkar.v1', { date: '', morning: [], evening: [] });
-    const fresh = state.date === todayKey();
-    const morning = fresh ? state.morning : [];
-    const evening = fresh ? state.evening : [];
-    function tap(kind: 'morning' | 'evening', idx: number) {
-        if (!saved.ready) return;
-        const counts = kind === 'morning' ? [...morning] : [...evening];
-        counts[idx] = (counts[idx] ?? 0) + 1;
-        setState({ date: todayKey(), morning: kind === 'morning' ? counts : morning, evening: kind === 'evening' ? counts : evening });
-    }
-    function reset() { if (!saved.ready) return; setState({ date: todayKey(), morning: [], evening: [] }); }
-    const list = (kind: 'morning' | 'evening') => (kind === 'morning' ? adhkar.morning : adhkar.evening).map((a, i) => {
-        const counts = kind === 'morning' ? morning : evening;
-        const c = counts[i] ?? 0;
-        const isDone = c >= a.count;
-        return <button key={i} type="button" className="yr-dhikr" data-done={isDone || undefined} onClick={() => tap(kind, i)} aria-label={a.text + ' · ' + format(c) + ' من ' + format(a.count)}>
-            <span className="yr-dhikr-text">{a.text}</span>
-            <span className="yr-dhikr-count">{isDone ? 'تم ✓' : <bdi>{format(c)} / {format(a.count)}</bdi>} · اضغط للعدّ</span>
-        </button>;
-    });
+    const {date}=usePrayers(1000);
+    type Group=keyof typeof adhkar;
+    type Counts=Record<Group,number[]>;
+    const blank:Counts={morning:[],evening:[],sleep:[]};
+    const [state,setState,saved]=useLocalState<{date:string;counts:Counts}>('yr-adhkar-full.v1',{date:'',counts:blank});
+    const [kind,setKind]=useState<Group>('morning');
+    const counts=state.date===date?state.counts:blank;
+    function tap(i:number){const n=[...counts[kind]];n[i]=Math.min((n[i]||0)+1,adhkar[kind][i].count);setState({date,counts:{...counts,[kind]:n}});}
+    const progress=(g:Group)=>adhkar[g].filter((a,i)=>(counts[g][i]||0)>=a.count).length;
     return <>
-        <p className="yr-copy">اضغط على بطاقة الذكر مع كل مرة تقوله فيها حتى يكتمل العدد. يتجدد العد كل يوم، ويُحفظ على جهازك. {saved.message}</p>
-        <p className="yr-label">أذكار الصباح</p>
-        {list('morning')}
-        <p className="yr-label">أذكار المساء</p>
-        {list('evening')}
-        <div className="yr-actions"><FileButton variant="ghost" onClick={reset}>ابدأ من جديد</FileButton></div>
-        <Caption>من كتاب حصن المسلم: <TextLink href="https://sunnah.com/hisn">أذكار الصباح والمساء</TextLink></Caption>
+      <div className="yr-actions" role="group" aria-label="أقسام الأذكار">{(Object.keys(dhikrName) as Group[]).map(g=><FileButton key={g} selected={g===kind} onClick={()=>setKind(g)}>{dhikrName[g]} · <bdi>{format(progress(g))}/{format(adhkar[g].length)}</bdi></FileButton>)}</div>
+      <p className="yr-copy">اضغط بطاقة الذكر بعد كل قراءة. يتجدد العد حسب تاريخ المدينة المختارة. {saved.message}</p>
+      <h3>{dhikrName[kind]}</h3>
+      {adhkar[kind].map((a,i)=>{const n=counts[kind][i]||0;return <button key={a.title} type="button" className="yr-dhikr" data-done={n>=a.count||undefined} onClick={()=>tap(i)} aria-label={a.title+' · '+format(n)+' من '+format(a.count)}><strong>{a.title}</strong><span className="yr-dhikr-text yr-full-dhikr">{a.text}</span><span className="yr-dhikr-count">{n>=a.count?'تم ✓':<bdi>{format(n)} / {format(a.count)}</bdi>} · اضغط للعدّ</span></button>;})}
+      <div className="yr-actions"><FileButton variant="ghost" onClick={()=>setState({date,counts:{...counts,[kind]:[]}})}>صفّر عدّ {dhikrName[kind]}</FileButton></div>
+      <Caption>مختارات من حصن المسلم: <TextLink href="https://hisnmuslim.com/i/ar/1">الصباح والمساء</TextLink> · <TextLink href="https://hisnmuslim.com/i/ar/0">النوم</TextLink>. نص الآيات من <TextLink href="https://tanzil.net/download">مشروع تنزيل</TextLink>.</Caption>
     </>;
 }
 
@@ -732,8 +722,15 @@ function TodayNote({day}:{day:Date}){
     </div></dialog></>;
 }
 function FaithChecklist() {
-    const t=dayKey(new Date()); const [v,save]=useLocalState<{day:string;list:boolean[]}>('yr-faith-check.v1',{day:t,list:[]});const selected=v.day===t?v.list:[];
-    return <div className="yr-card"><h2 className="yr-site-heading">يومي الإيماني</h2>{['صليت الفجر','قرأت ورد القرآن'].map((item,i)=><label className="yr-check" key={item}><input type="checkbox" checked={!!selected[i]} onChange={e=>{ const n=[false,false].map((_,j)=>i===j?e.target.checked:!!selected[j]);save({day:t,list:n}); }}/>{item}</label>)}</div>;
+    const {date}=usePrayers(1000);
+    const [v,save]=useLocalState<{date:string;done:string[]}>('yr-awrad.v1',{date:'',done:[]});
+    const [legacy]=useLocalState<{day:string;list:boolean[]}>('yr-faith-check.v1',{day:'',list:[]});
+    const done=v.date===date?v.done:legacy.day===cityDayKey(cityCalendarDay(date))?[...(legacy.list[0]?['p0']:[]),...(legacy.list[1]?['q']:[])]:[];
+    const prayers=['الفجر','الظهر','العصر','المغرب','العشاء'];
+    const rawatib=Array.from({length:12},(_,i)=>i<2?'قبل الفجر':i<6?'قبل الظهر':i<8?'بعد الظهر':i<10?'بعد المغرب':'بعد العشاء');
+    function toggle(k:string){save({date,done:done.includes(k)?done.filter(x=>x!==k):[...done,k]});}
+    const group=(title:string,prefix:string,items:string[])=><details className="yr-details" open={prefix==='p'||undefined}><summary>{title} · <bdi>{format(done.filter(x=>x.startsWith(prefix)).length)}/{format(items.length)}</bdi></summary>{items.map((item,i)=><label className="yr-check" key={i}><input type="checkbox" checked={done.includes(prefix+i)} onChange={()=>toggle(prefix+i)}/>{item}</label>)}</details>;
+    return <div className="yr-card"><h2 className="yr-site-heading">أورادي اليومية</h2>{group('الصلوات المفروضة','p',prayers)}{group('السنن الرواتب (ركعات)','r',rawatib)}<label className="yr-check"><input type="checkbox" checked={done.includes('q')} onChange={()=>toggle('q')}/>قرأت ورد القرآن</label><Caption><TextLink href="https://sunnah.com/muslim:728a">فضل اثنتي عشرة ركعة تطوّعًا · صحيح مسلم</TextLink></Caption><Link className="file-button" to="/daily?adhkar">أذكار الصباح والمساء والنوم</Link></div>;
 }
 function Daily() {
     useEffect(() => {
@@ -1134,7 +1131,7 @@ function Home() {
         <Link className="yr-ramadan-banner" to="/ramadan">🌙 قسم رمضان · الصيام والإفطار والتراويح والورد اليومي</Link>
         <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
         <TodayNote day={localDay}/>
-        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?hadith','notes','حديث اليوم'],['/tawashih','headphones','الإنشاد والتواشيح'],['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/ramadan','moon','الصيام'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
+        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?hadith','notes','حديث اليوم'],['/tawashih','headphones','الإنشاد والتواشيح'],['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/fasting','moon','الصيام'],['/duas','notes','أدعيتي'],['/zakat','star','الزكاة'],['/mosques','mosque','المساجد'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
     </div>;
 }
 
@@ -1231,7 +1228,8 @@ function ThemeStudio() {
 
 function SectionLinks({title,items}:{title:string;items:[string,string][]}){return <div className="yr-card"><h2 className="yr-site-heading">{title}</h2><div className="yr-actions">{items.map(([r,n])=><Link key={r} className="file-button" to={r}>{n}</Link>)}</div></div>;}
 function LibraryHome(){return <SectionLinks title="المكتبة" items={[["/audio-library","المكتبة الصوتية"],["/books","الكتب والأدعية"],["/stories","قصص الأنبياء"],["/tawashih","التواشيح"],["/lessons","الخطب والدروس"],["/more","البودكاست والمزيد"]]}/>;}
-function WorshipHome(){return <SectionLinks title="العبادة" items={[["/daily","الأذكار والمسبحة واليومية"],["/audio-library","المكتبة الصوتية والأذكار"],["/times","المواقيت والأذان"],["/qibla","اتجاه القبلة"],["/ramadan","رمضان"],["/notebook","المفكرة"],["/alarm","المنبّه"]]}/>;}
+function WorshipHome(){return <SectionLinks title="العبادة" items={[["/daily?faith","أورادي اليومية"],["/daily?adhkar","أذكار الصباح والمساء والنوم"],["/fasting","الصيام والقضاء"],["/duas","أدعيتي"],["/zakat","حاسبة الزكاة"],["/mosques","المساجد القريبة"],["/times","المواقيت والأذان"],["/qibla","اتجاه القبلة"],["/ramadan","رمضان"],["/notebook","المفكرة"],["/alarm","المنبّه"]]}/>;}
+function NearbyMosques(){const {current}=useTowns();return <MosqueMap key={current.id} city={current.label} lat={current.lat} lon={current.lon}/>;}
 
 
 function Ramadan() {
@@ -1573,11 +1571,27 @@ function Books() {
     </>;
 }
 
+const inshadPicks=[
+    {name:'نصر الدين طوبار',title:'ابتهالات الشيخ نصر الدين طوبار',src:'https://embed.music.apple.com/eg/album/1812446695'},
+    {name:'سيد النقشبندي',title:'ابتهالات الشيخ النقشبندي',src:'https://embed.music.apple.com/uy/album/ibtihalat/468967519'},
+    {name:'محمد عمران',title:'من أروع الابتهالات',src:'https://embed.music.apple.com/us/album/1794960280'},
+    {name:'طه الفشني',title:'حب الحسين',src:'https://embed.music.apple.com/al/album/hobbol-hosain/339670481?i=339671014'},
+];
+function Inshad(){
+    const e=useEngine();const [active,setActive]=useState<typeof inshadPicks[number]|null>(null);
+    useEffect(()=>{if(e.status==='loading'||e.status==='playing')setActive(null);},[e.status]);
+    useEffect(()=>{if(active)document.querySelector('.yr-inshad-frame')?.scrollIntoView({block:'nearest'});},[active]);
+    return <div className="yr-card"><p className="yr-copy">اسمع عيّنات داخل الصفحة من مشغّل Apple Music. المعاينة قصيرة من غير تسجيل دخول، والتشغيل الكامل يتوقف على الاشتراك وتوفّر التسجيل في بلدك. فتح المشغّل يوقف الراديو الجاري.</p>
+      {inshadPicks.map(x=><div className="yr-inshad-row" key={x.src}><span><strong>{x.name}</strong><br/><small>{x.title}</small></span><FileButton compact selected={active===x} onClick={()=>{if(active===x){setActive(null);return;}e.stopFully();setActive(x);}}>{active===x?'اقفل المشغّل':'افتح المعاينة'}</FileButton></div>)}
+      {active&&<iframe className="yr-inshad-frame" title={'معاينة '+active.name} src={active.src} allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation"/>}
+      <details className="yr-details"><summary>أرشيف إذاعة القرآن الكريم المصرية</summary><div className="yr-actions"><ButtonLink href="https://misrquran.gov.eg/audio-details/17632b62-3c1c-43be-802f-1a0d0c9b74f2">نصر الدين طوبار: يا من له في يثرب روضات</ButtonLink><ButtonLink href="https://misrquran.gov.eg/audio-details/df27fd8f-e0d1-4532-834b-088827821ed7">يا إلهي لبيك</ButtonLink></div></details>
+    </div>;
+}
 function Library({section}: {section:'books'|'tawashih'|'lessons'}) {
     const title = {books:'الكتب والأدعية',tawashih:'التواشيح والابتهالات',lessons:'الخطب والدروس'}[section];
     return <section><h2 className="yr-site-heading">{title}</h2>
         {section==='books' && <Books/>}
-        {section==='tawashih' && <div className="yr-card"><p>تسجيلات من أرشيف إذاعة القرآن الكريم المصرية. الموقع الرسمي لا يتيح تشغيلها داخل صفحتنا، فهي الاستثناء الوحيد الذي يفتح صفحة الإذاعة.</p><details className="yr-details"><summary>افتح التسجيلات على موقع الإذاعة</summary><div className="yr-actions"><ButtonLink href="https://misrquran.gov.eg/audio-details/17632b62-3c1c-43be-802f-1a0d0c9b74f2">نصر الدين طوبار: يا من له في يثرب روضات</ButtonLink><ButtonLink href="https://misrquran.gov.eg/audio-details/df27fd8f-e0d1-4532-834b-088827821ed7">يا إلهي لبيك</ButtonLink></div></details></div>}
+        {section==='tawashih' && <Inshad/>}
         {section==='lessons' && <>{lessons.map(l=><div className="yr-card" key={l.src}><strong>{l.name}</strong><audio dir="ltr" className="yr-direct-audio" controls preload="none" src={l.src}/></div>)}<details className="yr-details"><summary>مصدر الخطب</summary>{lessons.map(l=><Caption key={l.link}><TextLink href={l.link}>{l.name}</TextLink> · دار الإسلام</Caption>)}</details></>}
         </section>;
 }
@@ -1790,12 +1804,15 @@ function PrayerRuntime({engine,children}:React.PropsWithChildren<{engine:ReturnT
     const a=usePrayerAlert(engine);
     return <PrayerCtx.Provider value={a}>{children}{a.message&&<div className="yr-adhan-notification" role="status"><span>{a.message}</span><FileButton compact onClick={a.close}>{a.waiting?'إيقاف الأذان':'إخفاء'}</FileButton></div>}</PrayerCtx.Provider>;
 }
-type IslandPrefs={side:'left'|'center'|'right';edge:'top'|'bottom';meter:boolean;controls:boolean;name:boolean};
-const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:true,name:true};
+type IslandPrefs={side:'left'|'center'|'right';edge:'top'|'bottom';meter:boolean;controls:boolean;name:boolean;dua:boolean};
+const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:true,name:true,dua:true};
 function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:string}){
     const [saved,save,storage]=useLocalState<IslandPrefs>('yr-island.v1',baseIsland);
     const prefs={...baseIsland,...saved};
     const [collapsed,collapse]=useState(false);
+    const [duas]=useContext(DuaPrefsContext)!;
+    const pinned=prefs.dua&&duas.items.find(x=>x.id===duas.pin);
+    const [pinnedShown,showPinned]=useState(false);
     const dlg=useRef<HTMLDialogElement>(null);
     const active=engine.playing||engine.status==='reconnecting';
     const set=(patch:Partial<IslandPrefs>)=>save({...prefs,...patch});
@@ -1811,22 +1828,25 @@ function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:str
           <FileButton compact variant="ghost" aria-label="طي الجزيرة" onClick={()=>collapse(true)}>−</FileButton>
           <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
         </div>
+        {pinned&&<Link className="yr-island-dua" to="/duas">{pinned.text}</Link>}
         {prefs.name&&engine.showVideo&&path!=='/radio'&&path!=='/fm'&&<Caption>اضغط اسم البث للعودة للمشاهدة.</Caption>}
       </>}
       <audio dir="ltr" ref={engine.audio} controls={prefs.controls} preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo||!prefs.controls} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()}/>
       </div>
       {active&&collapsed&&<button type="button" className="file-button yr-island-recall" data-side={prefs.side} data-edge={prefs.edge} aria-label="إظهار الجزيرة" onClick={()=>collapse(false)}>{prefs.edge==='top'?'⌄':'⌃'} 🎧</button>}
+      {!active&&pinned&&<aside className="yr-dua-idle" data-side={prefs.side} data-edge={prefs.edge}><FileButton compact onClick={()=>showPinned(!pinnedShown)} aria-expanded={pinnedShown}>دعائي ▾</FileButton>{pinnedShown&&<Link to="/duas">{pinned.text}</Link>}</aside>}
       <dialog className="yr-menu yr-island-dialog" aria-label="إعدادات الجزيرة" ref={dlg}><div className="yr-dialog-inner">
         <div className="yr-side-head"><strong>⚙ إعدادات الجزيرة</strong><FileButton compact variant="ghost" aria-label="إغلاق الإعدادات" onClick={()=>dlg.current?.close()}>✕</FileButton></div>
         <fieldset className="yr-island-options"><legend>المكان أفقيًا</legend>{([['right','يمين'],['center','وسط'],['left','شمال']] as const).map(([k,n])=><FileButton key={k} selected={prefs.side===k} aria-pressed={prefs.side===k} onClick={()=>set({side:k})}>{n}</FileButton>)}</fieldset>
         <fieldset className="yr-island-options"><legend>المكان عموديًا</legend>{([['top','فوق'],['bottom','تحت']] as const).map(([k,n])=><FileButton key={k} selected={prefs.edge===k} aria-pressed={prefs.edge===k} onClick={()=>set({edge:k})}>{n}</FileButton>)}</fieldset>
-        <fieldset className="yr-island-options yr-island-display"><legend>يظهر في الجزيرة</legend>{([['name','اسم القارئ أو المحطة'],['meter','مؤشر التشغيل'],['controls','أزرار التحكم بالصوت']] as const).map(([k,n])=><label className="yr-check" key={k}><input type="checkbox" checked={prefs[k]} onChange={e=>set({[k]:e.target.checked})}/>{n}</label>)}</fieldset>
+        <fieldset className="yr-island-options yr-island-display"><legend>يظهر في الجزيرة</legend>{([['name','اسم القارئ أو المحطة'],['meter','مؤشر التشغيل'],['controls','أزرار التحكم بالصوت'],['dua','دعائي المثبّت']] as const).map(([k,n])=><label className="yr-check" key={k}><input type="checkbox" checked={prefs[k]} onChange={e=>set({[k]:e.target.checked})}/>{n}</label>)}</fieldset>
         <Caption>{storage.message} طي الجزيرة لا يوقف الصوت.</Caption>
         <div className="yr-actions"><FileButton onClick={()=>save(baseIsland)}>استعد الافتراضي</FileButton><FileButton variant="primary" onClick={()=>dlg.current?.close()}>تم</FileButton></div>
       </div></dialog>
     </>;
 }
 export function App() {
+    const duas=usePersonalDuas();
     const [theme, setTheme, themeSaved] = useLocalState<Theme>('yr-theme.v1', { mode: 'dark', accent: 'emerald' });
     const [desk, setDesk] = useLocalState<boolean>('yr-deskmode.v1', false);
     const [edit, setEdit] = useState(false);
@@ -1845,6 +1865,7 @@ export function App() {
     const [townId, setTownId, townSaved] = useLocalState<string>('ray-city.v1', 'جدة');
     return <FileCard lang="ar" dir="rtl">
         <ThemeCtx.Provider value={{ theme, setTheme, ready: themeSaved.ready }}>
+        <DuaPrefsContext.Provider value={duas}>
         <EditCtx.Provider value={edit}>
         <TownCtx.Provider value={{custom: customTowns, setCustom: setCustomTowns, ready: townsSaved.ready, message: townsSaved.message, id: townId, setId: setTownId, directoryTown, setDirectoryTown, choiceReady: townSaved.ready, choiceMessage: townSaved.message}}>
         <AlarmCtx.Provider value={alarm}>
@@ -1864,7 +1885,7 @@ export function App() {
             {!onHome && path!=='/qibla' && <div className="yr-brand">
                 <img className="yr-cover" src={banner} alt="رسم توضيحي لمصحف وهلال" />
                 <div>
-                    <h1 className="yr-brand-name">🐪 الجمل راديو</h1>
+                    <h1 className="yr-brand-name">الجمل راديو</h1>
                     <div className="yr-brand-sub">راديو قرآن حي، مصحف وتفسير، أذكار، مواقيت وقبلة. من المتصفح مباشرة، بلا تنزيل.</div>
                 </div>
             </div>}
@@ -1889,6 +1910,10 @@ export function App() {
                 <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
                 <Route path="/library" element={<LibraryHome/>} />
                 <Route path="/worship" element={<WorshipHome/>} />
+                <Route path="/duas" element={<PersonalDuas/>}/>
+                <Route path="/zakat" element={<ZakatCalculator/>}/>
+                <Route path="/fasting" element={<WorshipLog/>}/>
+                <Route path="/mosques" element={<NearbyMosques/>}/>
                 <Route path="/reciters" element={<Recitations/>} />
                 <Route path="/audio-library" element={<AudioLibrary/>} />
                 <Route path="/ramadan" element={<Ramadan/>} />
@@ -1907,6 +1932,7 @@ export function App() {
         </AlarmCtx.Provider>
         </TownCtx.Provider>
         </EditCtx.Provider>
+        </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-        }
+                                                       }
