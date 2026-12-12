@@ -405,3 +405,8 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-mushaf-listen .yr-ayah-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
 .yr-mushaf-listen .yr-ayah-controls button{display:flex;justify-content:center;gap:4px;}
 .yr-mushaf-listen .yr-ayah-controls button svg{flex:none;margin:0;}
+.yr-site-frame .yr-bottom-nav.yr-ref-nav{grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;padding-inline:3px;}
+.yr-site-frame .yr-ref-nav>a{min-width:0;min-height:49px;gap:2px;align-content:center;padding-inline:1px;}
+.yr-site-frame .yr-ref-nav>a span{white-space:nowrap;font-size:clamp(10px,2.85vw,13px);}
+.yr-site-frame .yr-ref-nav>a svg{width:clamp(16px,5vw,21px);height:clamp(16px,5vw,21px);}
+.yr-app>.yr-mediabar:not([hidden]){position:fixed;z-index:6;inset-inline:0;width:min(calc(100% - 20px),680px);margin-inline:auto;bottom:calc(65px + env(safe-area-inset-bottom));}
