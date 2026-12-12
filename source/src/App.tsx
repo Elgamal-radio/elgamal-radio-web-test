@@ -1,0 +1,1097 @@
+import React, {createContext, useContext, useEffect, useRef, useState} from 'react';
+import {ButtonLink, Caption, Closing, FileButton, FileCard, Link, NavLink, Route, Routes, TextLink, usePath, useLocalState} from './ui';
+import {notice, surahs} from './quran';
+import {hadiths} from './hadith';
+import {storyEpisodes} from './storyEpisodes';
+import {channels as baseChannels, adhkar, Channel} from './radio';
+import {compassHeading, CompassEvent, kaba, norm, qibla} from './compass';
+import banner from './photos/cover.jpg';
+
+const nums = new Intl.NumberFormat('ar-SA');
+const format = (n: number) => nums.format(n);
+const normalize = (s: string) => s.normalize('NFKD').replace(/[ـ\p{M}]/gu, '').replace(/[ٱأإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g, 'ه').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0) - (c<'۰'?1632:1776))).trim();
+
+type Theme = { mode: string; accent: string };
+const ThemeCtx = createContext<{ theme: Theme; setTheme: (t: Theme) => void; ready: boolean }>({ theme: { mode: 'dark', accent: 'emerald' }, setTheme: () => {}, ready: false });
+const EditCtx = createContext(false);
+
+/* ---------------- الراديو ---------------- */
+
+function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
+    const edit = useContext(EditCtx);
+    const audio = useRef<HTMLAudioElement>(null);
+    const video = useRef<HTMLVideoElement>(null);
+    const playerCard = useRef<HTMLDivElement>(null);
+    const player = useRef<HTMLMediaElement | null>(null);
+    const [custom, setCustom, customSaved] = useLocalState<Channel[]>('yr-channels.v1', []);
+    const [favorites, setFavorites, favoritesSaved] = useLocalState<string[]>('yr-favorite-channels.v1', []);
+    const [,setLastRadio] = useLocalState('yr-last-radio.v1','');
+    const [playback, setPlayback] = useLocalState<'live'|'audio-only'>('yr-live-mode.v1', 'live');
+    const [onlyFavorites, setOnlyFavorites] = useState(() => location.hash.endsWith('?favorites'));
+    useEffect(()=>{const update=()=>{setOnlyFavorites(location.hash.endsWith('?favorites'));if(location.hash.endsWith('?search'))requestAnimationFrame(()=>document.getElementById('radio-search')?.focus());};update();addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+    const [query, setQuery] = useState('');
+    const channels = [...baseChannels, ...custom];
+    const visibleChannels = channels.filter(c => (!broadcastsOnly || c.hls) && (!onlyFavorites || favorites.includes(c.id)) && normalize(c.name).includes(normalize(query)));
+    const [currentId, setCurrentId] = useState<string | null>(null);
+    const [source, setSource] = useState<'live' | 'recording' | 'audio-only'>('live');
+    const [showVideo, setShowVideo] = useState(false);
+    const [status, setStatus] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'failed'>('idle');
+    const [error, setError] = useState('');
+    const [speed,setSpeed] = useState(1);
+    const [sleepMin, setSleepMin] = useState<number | null>(null);
+    const sleepTimer = useRef<number | null>(null);
+    const connectTimer = useRef<number | null>(null);
+    const attempt = useRef(0);
+    const [car, setCar, carSaved] = useLocalState<boolean>('yr-carmode.v1', false);
+    const [form, setForm] = useState({ name: '', url: '', detail: '' });
+    const [formErr, setFormErr] = useState('');
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+    const current = channels.find(c => c.id === currentId) ?? null;
+    const playing = status === 'playing';
+
+    function clearConnect() { if (connectTimer.current !== null) { window.clearTimeout(connectTimer.current); connectTimer.current = null; } }
+    useEffect(() => () => { if (sleepTimer.current !== null) window.clearTimeout(sleepTimer.current); clearConnect(); attempt.current++; player.current?.pause(); }, []);
+    function stop() { attempt.current++; clearConnect(); player.current?.pause(); setStatus('paused'); }
+    function fail(msg: string) { stop(); setStatus('failed'); setError(msg); }
+    function startMedia(ch: Channel, kind: 'live' | 'recording' | 'audio-only') {
+        const isVideo = !!ch.hls && kind === 'live';
+        const media = isVideo ? video.current : audio.current;
+        const url = kind === 'recording' ? ch.recording : kind === 'audio-only' ? ch.audioUrl : ch.url;
+        if (!media || !url) return;
+        const id = ++attempt.current;
+        clearConnect();
+        if (player.current && player.current !== media) { player.current.pause(); player.current.removeAttribute('src'); player.current.load(); }
+        player.current = media;
+        setLastRadio(ch.name);
+        // Reveal the actual media element before play(), within the same tap. React state mirrors this DOM update.
+        if (playerCard.current) playerCard.current.hidden = false;
+        if (video.current) video.current.hidden = !isVideo;
+        if (audio.current) audio.current.hidden = isVideo;
+        setCurrentId(ch.id); setSource(kind); setShowVideo(isVideo); setError(''); setStatus('loading');
+        if (currentId !== ch.id || source !== kind) media.scrollIntoView({block: 'center', behavior: 'instant'});
+        if (media.getAttribute('src') !== url || media.error || status === 'failed') { media.pause(); media.src = url; }
+        media.muted = false;
+        media.playbackRate = kind === 'recording' ? speed : 1;
+        connectTimer.current = window.setTimeout(() => { if (id === attempt.current && media.paused) fail('البث لم يبدأ بعد. اضغط ▶ في المشغّل أو افتح المصدر مباشرة.'); }, 12000);
+        // Call play in the same real tap, not after an await or a React effect.
+        void media.play().catch(e => { if (id === attempt.current && e.name !== 'AbortError') fail(e.name === 'NotAllowedError' ? 'المتصفح لم يسمح بالتشغيل هنا. اضغط زر التشغيل في المشغّل أو افتح المصدر.' : 'تعذر التشغيل هنا. جرّب تلاوة مسجّلة أو افتح المصدر خارج الصفحة.'); });
+    }
+    function pick(ch: Channel) {
+        if (currentId === ch.id && source !== 'recording' && (status === 'loading' || playing)) stop();
+        else startMedia(ch, ch.audioUrl && playback === 'audio-only' ? 'audio-only' : 'live');
+    }
+    function toggleFavorite(ch: Channel) {
+        if (!favoritesSaved.ready) return;
+        setFavorites(favorites.includes(ch.id) ? favorites.filter(id => id !== ch.id) : [...favorites, ch.id]);
+    }
+    function sleep(min: number) {
+        if (sleepTimer.current !== null) window.clearTimeout(sleepTimer.current);
+        if (sleepMin === min) { setSleepMin(null); return; }
+        setSleepMin(min);
+        sleepTimer.current = window.setTimeout(() => { stop(); setSleepMin(null); }, min * 60000);
+    }
+    function playerEvents<T extends HTMLMediaElement>() {
+        return {
+            onPlaying: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && !e.currentTarget.paused) { clearConnect(); setError(''); setStatus('playing'); } },
+            onPause: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && !e.currentTarget.error && e.currentTarget.paused) setStatus(s => s === 'failed' || s === 'loading' ? s : 'paused'); },
+            onEnded: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current) setStatus('paused'); },
+            onError: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && e.currentTarget.error) fail('تعذر فتح هذا الصوت داخل الصفحة. جرّب التلاوة المسجّلة إن توفرت، أو افتح المصدر.'); },
+        };
+    }
+    function saveChannel() {
+        const name = form.name.trim();
+        const url = form.url.trim();
+        if (!name) { setFormErr('اكتب اسم القناة.'); return; }
+        try { const u = new URL(url); if (u.protocol !== 'https:' || u.username || u.password) throw new Error(); } catch { setFormErr('أدخل رابط بث مباشر بصيغة HTTPS، من غير بيانات دخول.'); return; }
+        if (!customSaved.ready) return;
+        const entry = { id: editingId ?? 'u' + Date.now(), name, url, detail: form.detail.trim() || 'قناة أضفتها' };
+        const next = [...custom.filter(c => c.id !== entry.id), entry];
+        if (new TextEncoder().encode(JSON.stringify(next)).length > 15000) { setFormErr('وصلت للحد الأقصى للحفظ. احذف قناة مضافة قبل الإضافة.'); return; }
+        setFormErr('');
+        if (editingId) {
+            setCustom(custom.map(c => c.id === editingId ? { ...c, name, url, detail: form.detail.trim() || 'قناة أضفتها' } : c));
+            setEditingId(null);
+        } else {
+            setCustom([...custom, { id: 'u' + Date.now(), name, url, detail: form.detail.trim() || 'قناة أضفتها' }]);
+        }
+        setForm({ name: '', url: '', detail: '' });
+    }
+    function startEdit(ch: Channel) { setEditingId(ch.id); setForm({ name: ch.name, url: ch.url, detail: ch.detail }); setFormErr(''); setPendingDelete(null); }
+    function removeChannel(id: string) {
+        if (pendingDelete !== id) { setPendingDelete(id); return; }
+        if (!customSaved.ready) return;
+        setCustom(custom.filter(c => c.id !== id));
+        if (currentId === id) { stop(); setCurrentId(null); setShowVideo(false); }
+        if (favoritesSaved.ready && favorites.includes(id)) setFavorites(favorites.filter(x => x !== id));
+        if (editingId === id) { setEditingId(null); setForm({ name: '', url: '', detail: '' }); }
+        setPendingDelete(null);
+    }
+    return <>
+        <p className="yr-copy">إذاعتا القرآن من مصر والسعودية، وقناة السنة النبوية، وتلاوات القرّاء. للمحطات المرئية اختر فيديو أو صوت فقط لتوفير البيانات.</p>
+        <div className="yr-actions">
+            <FileButton variant="secondary" compact selected={car} onClick={() => { if (carSaved.ready) setCar(!car); }}>وضع السيارة</FileButton>
+            <Caption>أزرار أكبر؛ اضبطه قبل القيادة.</Caption>
+        </div>
+        {edit && <div className="yr-editbar">أضف أو عدّل قنواتك المضافة. التغييرات لا تظهر لزوار الرابط. {customSaved.message}</div>}
+        {edit && <div className="yr-form" aria-label="إضافة قناة">
+            <p className="yr-label">{editingId ? 'تعديل قناة' : 'أضف قناة جديدة'}</p>
+            <input type="text" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="اسم القناة" aria-label="اسم القناة" />
+            <input dir="ltr" type="text" inputMode="url" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} placeholder="https:// رابط البث المباشر" aria-label="رابط البث" />
+            <input type="text" value={form.detail} onChange={e => setForm({ ...form, detail: e.target.value })} placeholder="وصف قصير (اختياري)" aria-label="وصف قصير" />
+            <div className="yr-actions">
+                <FileButton variant="primary" onClick={saveChannel}>{editingId ? 'احفظ التعديل' : 'أضف القناة'}</FileButton>
+                {editingId && <FileButton variant="ghost" onClick={() => { setEditingId(null); setForm({ name: '', url: '', detail: '' }); }}>إلغاء</FileButton>}
+            </div>
+            {formErr && <p role="status" className="yr-muted">{formErr}</p>}
+        </div>}
+        <div className="yr-card yr-player" ref={playerCard} hidden={!current}>
+            {current && <>
+                <div className="yr-player-head" role="status">
+                    <span className="yr-eq" data-live={playing || undefined} aria-hidden="true"><span /><span /><span /></span>
+                    <span className="yr-label">{status === 'loading' ? 'جارٍ الاتصال…' : playing ? 'يعمل الآن' : status === 'failed' ? 'تعذر التشغيل' : 'متوقف'} · {current.name}{source === 'recording' ? ' · الفاتحة (تسجيل)' : source === 'audio-only' ? ' · صوت فقط' : ''}</span>
+                </div>
+                {error && <p role="status" className="yr-copy">{error}</p>}
+                {!playing && <Caption>لو الصوت ما بدأش، اضغط ▶ داخل المشغّل.</Caption>}
+            </>}
+            <audio dir="ltr" ref={audio} controls preload="none" hidden={showVideo || !current} aria-label="مشغّل الصوت" {...playerEvents<HTMLAudioElement>()} />
+            <video dir="ltr" ref={video} controls playsInline preload="none" hidden={!showVideo || !current} aria-label="مشغّل البث المباشر" {...playerEvents<HTMLVideoElement>()} />
+            {current && <>
+                <div className="yr-actions">
+                    <FileButton variant="primary" onClick={() => playing || status === 'loading' ? stop() : startMedia(current, source)}>{playing || status === 'loading' ? 'أوقف التشغيل' : 'شغّل'}</FileButton>
+                    {current.audioUrl && <FileButton variant="secondary" selected={source === 'audio-only'} onClick={() => {setPlayback('audio-only');startMedia(current,'audio-only');}}>{current.audioLabel ?? 'صوت فقط (يوفر النت)'}</FileButton>}
+                    {current.hls && <FileButton variant="secondary" selected={source === 'live'} onClick={() => {setPlayback('live');startMedia(current,'live');}}>فيديو مباشر</FileButton>}
+                    {current.recording && source === 'live' && <FileButton variant="secondary" onClick={() => startMedia(current, 'recording')}>شغّل الفاتحة (تسجيل)</FileButton>}
+                    {source === 'recording' && <FileButton variant="secondary" onClick={() => startMedia(current, 'live')}>ارجع للبث المباشر</FileButton>}
+                </div>
+                <details className="yr-details"><summary>البث لا يعمل؟ افتح المصدر مباشرة</summary><div className="yr-actions"><ButtonLink variant="secondary" href={source === 'recording' ? current.recording! : current.site ?? current.url}>افتح المصدر مباشرة</ButtonLink></div></details>
+                {source === 'recording' && <label className="yr-story-label">سرعة التسجيل<select value={speed} onChange={e=>{const n=Number(e.target.value);setSpeed(n);if(audio.current)audio.current.playbackRate=n;}}>{[.75,1,1.25,1.5,2].map(n=><option key={n} value={n}>{n}x</option>)}</select></label>}
+                <div className="yr-actions" role="group" aria-label="مؤقت النوم">
+                    <Caption>مؤقت النوم:</Caption>
+                    {[15, 30, 45, 60].map(min => <FileButton key={min} variant="secondary" compact selected={sleepMin === min} onClick={() => sleep(min)}>{format(min)} د</FileButton>)}
+                </div>
+                {sleepMin !== null && <Caption>سيتوقف الصوت بعد {format(sleepMin)} دقيقة. اضغط المدة نفسها للإلغاء.</Caption>}
+            </>}
+        </div>
+        <div className="yr-form yr-radio-search">
+            <label>ابحث عن محطة أو قارئ<input id="radio-search" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="مثال: الحصري" /></label>
+            <div className="yr-actions" role="group" aria-label="فلترة قنوات الراديو">
+                <FileButton variant="secondary" compact selected={!onlyFavorites} onClick={() => setOnlyFavorites(false)}>كل القنوات ({format(channels.length)})</FileButton>
+                <FileButton variant="secondary" compact selected={onlyFavorites} onClick={() => setOnlyFavorites(true)}>المفضلة ({format(favorites.length)})</FileButton>
+            </div>
+        </div>
+        {visibleChannels.length === 0 && <Caption>{onlyFavorites && !query ? 'اضغط النجمة بجانب أي قناة لإضافتها للمفضلة.' : 'لا توجد قناة تطابق البحث.'}</Caption>}
+        <div className={car ? 'yr-channels yr-car' : 'yr-channels'} role="group" aria-label="قنوات الراديو">
+            {visibleChannels.map(ch => <div key={ch.id}>
+                <div className="yr-channel-row">
+                    <button type="button" className="yr-channel" aria-pressed={current?.id === ch.id && playing && source !== 'recording'} onClick={() => pick(ch)}>
+                        <span className="yr-channel-name">{ch.name}</span>
+                        <span className="yr-channel-detail">{current?.id === ch.id && playing && source !== 'recording' ? 'يعمل الآن · اضغط للإيقاف' : ch.detail}</span>
+                    </button>
+                    <button type="button" className="yr-star" aria-pressed={favorites.includes(ch.id)} aria-label={(favorites.includes(ch.id) ? 'أزل من المفضلة: ' : 'أضف إلى المفضلة: ') + ch.name} disabled={!favoritesSaved.ready} onClick={() => toggleFavorite(ch)}>{favorites.includes(ch.id) ? '★' : '☆'}</button>
+                </div>
+                {edit && ch.id.startsWith('u') && <div className="yr-actions" style={{ marginBlock: 4 }}>
+                    <FileButton variant="secondary" compact onClick={() => startEdit(ch)}>تعديل</FileButton>
+                    <FileButton variant="ghost" compact onClick={() => removeChannel(ch.id)}>{pendingDelete === ch.id ? 'تأكيد الحذف' : 'حذف'}</FileButton>
+                </div>}
+            </div>)}
+        </div>
+        <details className="yr-details"><summary>مصدر البث</summary><p className="yr-copy">قنوات التلاوة من بث <TextLink href="https://mp3quran.net/ar/radios">إذاعات القرآن الكريم على mp3quran.net</TextLink>، والبثان الرسميان من <TextLink href="https://aloula.sba.sa/live/quranradio">الأولى السعودية</TextLink> و<TextLink href="https://misrquran.gov.eg/">إذاعة القرآن الكريم من القاهرة</TextLink>. إذا لم يشتغل البث داخل الصفحة، افتح المصدر مباشرة.</p></details>
+    </>;
+}
+
+/* ---------------- المصحف مع التفسير ---------------- */
+
+const index = surahs.map(([n, name]) => [n, normalize(name)] as const);
+function Quran() {
+    const [active, setActive] = useState(() => {try{const b=JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-reader-bookmark.v1')||'null');return location.hash.endsWith('?resume')&&surahs[b?.surah-1]?b.surah:1;}catch{return 1;}});
+    const [query, setQuery] = useState('');
+    const [showIndex, setIndex] = useState(false);
+    const [bookmark,setBookmark] = useLocalState<{surah:number;part:number}|null>('yr-reader-bookmark.v1',null);
+    const finder = useRef<HTMLInputElement>(null);
+    const reader = useRef<HTMLHeadingElement>(null);
+    const [part, setPart] = useState(() => {try{const b=JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-reader-bookmark.v1')||'null');return location.hash.endsWith('?resume')&&Number.isInteger(b?.part)?Math.max(0,b.part):0;}catch{return 0;}});
+    const [read, setRead, saved] = useLocalState<number[]>('ray-khatma.v1', []);
+    const [tafsirOn, setTafsirOn] = useState(false);
+    const tafsirCache = useRef<Record<number, string[]>>({});
+    const [tafsirResult, setTafsir] = useState<{n: number; verses: string[]} | null>(null);
+    const [tafsirErr, setTafsirErr] = useState('');
+    const [tafsirLoading, setTafsirLoading] = useState(false);
+    const [, name, verses] = surahs[active - 1];
+    const tafsir = tafsirResult?.n === active ? tafsirResult.verses : null;
+    const matching = index.filter(([n, title]) => title.includes(normalize(query)) || String(n) === normalize(query));
+    const limit = tafsirOn ? 10 : 40;
+    const pager = Math.ceil(verses.length / limit);
+    const done = read.includes(active);
+
+    useEffect(() => {
+        if (!tafsirOn) return;
+        const n = active;
+        const cached = tafsirCache.current[n];
+        if (cached) { setTafsir({n, verses: cached}); setTafsirErr(''); setTafsirLoading(false); return; }
+        let cancelled = false;
+        setTafsirLoading(true); setTafsirErr(''); setTafsir(null);
+        fetch('https://api.alquran.cloud/v1/surah/' + n + '/ar.muyassar')
+            .then(r => { if (!r.ok) throw new Error('http'); return r.json(); })
+            .then(j => {
+                if (cancelled) return;
+                const list = j?.data?.ayahs;
+                if (Number(j?.data?.number) !== n || !Array.isArray(list) || list.length !== verses.length || !list.every((a, i) => a?.numberInSurah === i + 1 && typeof a?.text === 'string' && a.text.trim())) throw new Error('data');
+                const texts: string[] = list.map(a => a.text);
+                tafsirCache.current[n] = texts;
+                setTafsir({n, verses: texts});
+            })
+            .catch(() => { if (!cancelled) setTafsirErr('تعذر تحميل التفسير الآن. تحقق من الاتصال وحاول مجددًا.'); })
+            .finally(() => { if (!cancelled) setTafsirLoading(false); });
+        return () => { cancelled = true; };
+    }, [tafsirOn, active]);
+
+    function open(n: number) { setActive(n); setPart(0); setIndex(false); setQuery(''); requestAnimationFrame(() => reader.current?.focus()); }
+    function openIndex() { setIndex(true); requestAnimationFrame(() => finder.current?.focus()); }
+    function move(p: number) { setPart(p); requestAnimationFrame(() => reader.current?.focus()); }
+    function toggleRead() { if (!saved.ready) return; setRead(done ? read.filter(n => n !== active) : [...read, active]); }
+    const slice = verses.slice(part * limit, (part + 1) * limit);
+    const [qReciter, setQReciter] = useLocalState('yr-reader-voice.v1', 'mishary-alafasy/r1');
+    const qAudio = 'https://cdn.mp3quran.net/audio/' + qReciter + '/' + String(active).padStart(3, '0') + '.mp3';
+    return <>
+        <p className="yr-copy">القرآن كاملًا بالنص العثماني، مع التفسير الميسر والتلاوة داخل الصفحة.</p>
+        <Caption>متابعة الختمة: <bdi>{format(read.length)}</bdi> من <bdi>{format(114)}</bdi> سورة. {saved.message}</Caption>
+        {!showIndex ? <div className="yr-actions"><FileButton variant="secondary" onClick={openIndex}>اختيار سورة من الفهرس</FileButton>
+            <FileButton variant="secondary" selected={tafsirOn} onClick={() => { setTafsirOn(!tafsirOn); setPart(0); }}>{tafsirOn ? 'إخفاء التفسير' : 'إظهار التفسير الميسر'}</FileButton></div>
+        : <div className="yr-index">
+            <label htmlFor="yr-search">ابحث باسم السورة أو رقمها</label>
+            <input id="yr-search" type="search" ref={finder} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && matching.length === 1) open(matching[0][0]); }} placeholder="مثال: الإخلاص" />
+            <div className="yr-results" aria-label="نتائج البحث" tabIndex={0}>
+                {matching.map(([n]) => <button key={n} type="button" onClick={() => open(n)} aria-current={n === active ? 'true' : undefined}><bdi>{format(n)}</bdi> {surahs[n - 1][1]}{read.includes(n) ? ' ✓' : ''}</button>)}
+                {matching.length === 0 && <p role="status">لا توجد سورة بهذا الاسم أو الرقم.</p>}
+            </div>
+            <FileButton variant="ghost" onClick={() => { setIndex(false); setQuery(''); requestAnimationFrame(() => reader.current?.focus()); }}>إغلاق الفهرس</FileButton>
+        </div>}
+        <div className="yr-reader">
+            <div className="yr-label">السورة <bdi>{format(active)}</bdi> · <bdi>{format(verses.length)}</bdi> آيات</div>
+            <h3 ref={reader} tabIndex={-1}>سورة {name}</h3>
+            <div className="yr-actions">
+                <FileButton onClick={()=>setBookmark({surah:active,part})}>احفظ مكاني</FileButton>
+                {bookmark&&<FileButton onClick={()=>{setActive(bookmark.surah);setPart(bookmark.part);}}>ارجع لمكاني</FileButton>}
+                <FileButton variant={done ? 'ghost' : 'secondary'} disabled={!saved.ready} onClick={toggleRead}>{done ? 'أزل علامة القراءة' : 'علّمها كمقروءة'}</FileButton>
+            </div>
+            <details className="yr-details"><summary>استمع للسورة</summary><label className="yr-story-label">اختر الشيخ<select value={qReciter} onChange={e=>setQReciter(e.target.value)}><option value="mishary-alafasy/r1">مشاري العفاسي</option><option value="maher-muaiqly/r3">ماهر المعيقلي</option><option value="mahmoud-husary/r2">محمود خليل الحصري</option><option value="muhammad-minshawi/r4">محمد صديق المنشاوي</option><option value="abdulbasit-abdulsamad/r3">عبد الباسط عبد الصمد</option><option value="abdulrahman-sudais/r1">عبد الرحمن السديس</option></select></label><audio key={qAudio} dir="ltr" src={qAudio} controls preload="none" aria-label="مشغّل تلاوة السورة" className="yr-direct-audio" /><Caption>اضغط ▶ واستمع داخل الصفحة.</Caption></details>
+            {tafsirLoading && <p role="status" className="yr-copy">جاري تحميل التفسير…</p>}
+            {tafsirErr && <p role="status" className="yr-copy">{tafsirErr}</p>}
+            {tafsirOn && tafsir ? <div>
+                {slice.map((v, i) => <div key={i}>
+                    <p className="yr-script" style={{ margin: '12px 0 4px' }}>{v} <span className="yr-ayah" aria-label={'آية ' + format(part * limit + i + 1)}>{format(part * limit + i + 1)}</span></p>
+                    {tafsir[part * limit + i] && <p className="yr-tafsir"><span className="yr-tafsir-label">التفسير الميسر</span>{tafsir[part * limit + i]}</p>}
+                </div>)}
+            </div> : <p className="yr-script">
+                {slice.map((v, i) => <span key={i}>{v} <span className="yr-ayah" aria-label={'آية ' + format(part * limit + i + 1)}>{format(part * limit + i + 1)}</span> </span>)}
+            </p>}
+            {pager > 1 && <div className="yr-actions"><FileButton variant="secondary" disabled={part === 0} onClick={() => move(part - 1)}>السابق</FileButton><FileButton variant="secondary" disabled={part + 1 === pager} onClick={() => move(part + 1)}>التالي</FileButton><Caption>الآيات {format(part * limit + 1)} إلى {format(Math.min(verses.length, (part + 1) * limit))} من {format(verses.length)}</Caption></div>}
+            <div className="yr-actions"><FileButton variant="ghost" disabled={active === 1} onClick={() => open(active - 1)}>السورة السابقة</FileButton><FileButton variant="ghost" disabled={active === 114} onClick={() => open(active + 1)}>السورة التالية</FileButton></div>
+        </div>
+        {read.length > 0 && <FileButton variant="ghost" onClick={() => { if (saved.ready) setRead([]); }}>ابدأ ختمة جديدة (مسح العلامات)</FileButton>}
+        <details className="yr-details"><summary>مصدر النص والتفسير</summary>
+            <p className="yr-copy">النص العثماني من <TextLink href="https://tanzil.net/download">مشروع تنزيل</TextLink>، منقول دون تغيير. التفسير الميسر من مجمع الملك فهد، عبر واجهة <TextLink href="https://alquran.cloud/api">AlQuran Cloud</TextLink>.</p>
+            <pre dir="ltr" lang="en">{notice}</pre>
+        </details>
+    </>;
+}
+
+/* ---------------- اليومية: حديث + أذكار + مسبحة + ملاحظات ---------------- */
+
+type CustomHadith = { id: string; title: string; text: string; book: string; url: string };
+function localDay(d: Date) { return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); }
+function Hadith() {
+    const edit = useContext(EditCtx);
+    const [custom, setCustom, saved] = useLocalState<CustomHadith[]>('yr-hadiths.v1', []);
+    const all = [...hadiths, ...custom];
+    const [today, setToday] = useState(() => new Date());
+    useEffect(() => { const update = () => setToday(new Date()); const timer = window.setInterval(update, 15000); document.addEventListener('visibilitychange', update); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', update); }; }, []);
+    const [offset, setOffset] = useState(0);
+    const [form, setForm] = useState({ title: '', text: '', book: '' });
+    const [editing, setEditing] = useState<string | null>(null);
+    const [formErr, setFormErr] = useState('');
+    const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+    const i = ((localDay(today) + offset) % all.length + all.length) % all.length;
+    const h = all[i];
+    const isCustom = 'id' in h;
+    function addHadith() {
+        const title = form.title.trim(); const text = form.text.trim();
+        if (!title || !text || !form.book.trim()) { setFormErr('اكتب عنوان الحديث ونصه ومصدره.'); return; }
+        if (!saved.ready) return;
+        const item = { id: editing ?? 'h' + Date.now(), title, text, book: form.book.trim(), url: '' };
+        const next = editing ? custom.map(x => x.id === editing ? item : x) : [...custom, item];
+        if (new TextEncoder().encode(JSON.stringify(next)).length > 15000) { setFormErr('وصلت للحد الأقصى للحفظ. احذف حديثًا مضافًا قبل الإضافة.'); return; }
+        setFormErr(''); setEditing(null); setCustom(next);
+        const n = hadiths.length + next.length;
+        setOffset(((hadiths.length + next.findIndex(x=>x.id===item.id) - localDay(today)) % n + n) % n);
+        setForm({ title: '', text: '', book: '' });
+    }
+    function removeHadith(id: string) {
+        if (pendingDelete !== id) { setPendingDelete(id); return; }
+        if (!saved.ready) return;
+        setCustom(custom.filter(x => x.id !== id));
+        setPendingDelete(null); setOffset(0);
+    }
+    return <>
+        {edit && <div className="yr-editbar">أضف أحاديثك مع مصدرها. التغييرات لا تظهر لزوار الرابط. {saved.message}</div>}
+        {edit && <div className="yr-form" aria-label="إضافة حديث">
+            <p className="yr-label">{editing ? 'تعديل حديث مضاف' : 'أضف حديثًا'}</p>
+            <input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="العنوان" aria-label="عنوان الحديث" />
+            <textarea value={form.text} onChange={e => setForm({ ...form, text: e.target.value })} placeholder="نص الحديث" aria-label="نص الحديث" />
+            <input type="text" value={form.book} onChange={e => setForm({ ...form, book: e.target.value })} placeholder="الكتاب ورقم الحديث" aria-label="المصدر" />
+            <div className="yr-actions"><FileButton variant="primary" disabled={!saved.ready} onClick={addHadith}>{editing ? 'احفظ التعديل' : 'أضف الحديث'}</FileButton>{editing && <FileButton variant="ghost" onClick={() => {setEditing(null); setForm({title:'',text:'',book:''}); setFormErr('');}}>إلغاء</FileButton>}</div>
+            {formErr && <p role="status" className="yr-muted">{formErr}</p>}
+        </div>}
+        <article className="yr-reader" aria-live="polite"><div className="yr-label">{offset === 0 ? 'اختيار اليوم' : `من المجموعة · ${format(i + 1)} من ${format(all.length)}`}</div><h3>{h.title}</h3>
+            <blockquote className="yr-script">«{h.text}»</blockquote>
+            {'url' in h && h.url ? <TextLink href={h.url}>{h.book} · حديث {'number' in h ? format(h.number as number) : ''}</TextLink> : <Caption>إضافة شخصية · {h.book}</Caption>}
+            {edit && isCustom && <div className="yr-actions"><FileButton variant="secondary" compact onClick={() => {setEditing((h as CustomHadith).id); setForm({title:h.title,text:h.text,book:h.book}); setFormErr('');}}>تعديل الحديث</FileButton><FileButton variant="ghost" compact onClick={() => removeHadith((h as CustomHadith).id)}>{pendingDelete === (h as CustomHadith).id ? 'تأكيد الحذف' : 'حذف هذا الحديث'}</FileButton></div>}
+        </article>
+        <div className="yr-actions"><FileButton variant="secondary" onClick={() => setOffset((offset + 1) % all.length)}>حديث آخر</FileButton>{offset !== 0 && <FileButton variant="ghost" onClick={() => setOffset(0)}>ارجع لحديث اليوم</FileButton>}</div>
+    </>;
+}
+
+const tasbihPhrases = ['سبحان الله', 'الحمد لله', 'الله أكبر', 'لا إله إلا الله'];
+function Tasbih() {
+    const [state, setState, saved] = useLocalState<{ phrase: number; count: number }>('ray-tasbih.v1', { phrase: 0, count: 0 });
+    const target = 33;
+    function tap() { if (!saved.ready) return; setState({ ...state, count: state.count + 1 }); }
+    function pick(p: number) { if (!saved.ready) return; setState({ phrase: p, count: 0 }); }
+    return <>
+        <div className="yr-actions" role="group" aria-label="اختيار الذكر">{tasbihPhrases.map((p, i) => <FileButton key={p} variant="secondary" compact selected={state.phrase === i} onClick={() => pick(i)}>{p}</FileButton>)}</div>
+        <div className="yr-tasbih">
+            <button type="button" className="yr-tasbih-button" onClick={tap} aria-label={'سجّل ' + tasbihPhrases[state.phrase]}>
+                <span className="yr-tasbih-count"><bdi>{format(state.count)}</bdi></span>
+                <span className="yr-tasbih-phrase">{tasbihPhrases[state.phrase]}</span>
+            </button>
+            <Caption>{state.count >= target ? 'ما شاء الله، أتممت ' + format(target) + '. اختر الذكر التالي.' : 'الهدف ' + format(target) + ' مرة.'} {saved.message}</Caption>
+            <FileButton variant="ghost" disabled={state.count === 0} onClick={() => { if (saved.ready) setState({ ...state, count: 0 }); }}>تصفير العدد</FileButton>
+        </div>
+    </>;
+}
+
+function todayKey() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function Adhkar() {
+    const [state, setState, saved] = useLocalState<{ date: string; morning: number[]; evening: number[] }>('yr-adhkar.v1', { date: '', morning: [], evening: [] });
+    const fresh = state.date === todayKey();
+    const morning = fresh ? state.morning : [];
+    const evening = fresh ? state.evening : [];
+    function tap(kind: 'morning' | 'evening', idx: number) {
+        if (!saved.ready) return;
+        const counts = kind === 'morning' ? [...morning] : [...evening];
+        counts[idx] = (counts[idx] ?? 0) + 1;
+        setState({ date: todayKey(), morning: kind === 'morning' ? counts : morning, evening: kind === 'evening' ? counts : evening });
+    }
+    function reset() { if (!saved.ready) return; setState({ date: todayKey(), morning: [], evening: [] }); }
+    const list = (kind: 'morning' | 'evening') => (kind === 'morning' ? adhkar.morning : adhkar.evening).map((a, i) => {
+        const counts = kind === 'morning' ? morning : evening;
+        const c = counts[i] ?? 0;
+        const isDone = c >= a.count;
+        return <button key={i} type="button" className="yr-dhikr" data-done={isDone || undefined} onClick={() => tap(kind, i)} aria-label={a.text + ' · ' + format(c) + ' من ' + format(a.count)}>
+            <span className="yr-dhikr-text">{a.text}</span>
+            <span className="yr-dhikr-count">{isDone ? 'تم ✓' : <bdi>{format(c)} / {format(a.count)}</bdi>} · اضغط للعدّ</span>
+        </button>;
+    });
+    return <>
+        <p className="yr-copy">اضغط على بطاقة الذكر مع كل مرة تقوله فيها حتى يكتمل العدد. يتجدد العد كل يوم، ويُحفظ على جهازك. {saved.message}</p>
+        <p className="yr-label">أذكار الصباح</p>
+        {list('morning')}
+        <p className="yr-label">أذكار المساء</p>
+        {list('evening')}
+        <div className="yr-actions"><FileButton variant="ghost" onClick={reset}>ابدأ من جديد</FileButton></div>
+        <Caption>من كتاب حصن المسلم: <TextLink href="https://sunnah.com/hisn">أذكار الصباح والمساء</TextLink></Caption>
+    </>;
+}
+
+function Notes() {
+    const [notes, setNotes, saved] = useLocalState<{ id: string; text: string }[]>('yr-notes.v1', []);
+    const [draft, setDraft] = useState('');
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+    const [err, setErr] = useState('');
+    function save() {
+        const text = draft.trim();
+        if (!text) { setErr('اكتب الملاحظة أولًا.'); return; }
+        if (text.length > 500) { setErr('الملاحظة طويلة؛ خلّيها أقل من ٥٠٠ حرف.'); return; }
+        if (!saved.ready) return;
+        const next = editingId ? notes.map(n => n.id === editingId ? {...n,text} : n) : [...notes,{id:'n'+Date.now(),text}];
+        if (new TextEncoder().encode(JSON.stringify(next)).length > 15000) { setErr('وصلت للحد الأقصى للحفظ. احذف ملاحظة قبل الإضافة.'); return; }
+        setErr('');
+        if (editingId) {
+            setNotes(notes.map(n => n.id === editingId ? { ...n, text } : n));
+            setEditingId(null);
+        } else {
+            setNotes([...notes, { id: 'n' + Date.now(), text }]);
+        }
+        setDraft('');
+    }
+    function startEdit(id: string) { const n = notes.find(x => x.id === id); if (!n) return; setEditingId(id); setDraft(n.text); setErr(''); setPendingDelete(null); }
+    function remove(id: string) {
+        if (pendingDelete !== id) { setPendingDelete(id); return; }
+        if (!saved.ready) return;
+        setNotes(notes.filter(n => n.id !== id));
+        if (editingId === id) { setEditingId(null); setDraft(''); }
+        setPendingDelete(null);
+    }
+    return <>
+        <p className="yr-copy">اكتب ملاحظاتك اليومية هنا؛ تُحفظ على جهازك فقط. {saved.message}</p>
+        <div className="yr-form">
+            <textarea value={draft} onChange={e => { setDraft(e.target.value); setErr(''); }} placeholder="اكتب ملاحظة…" aria-label="ملاحظة جديدة" />
+            <div className="yr-actions">
+                <FileButton variant="primary" onClick={save}>{editingId ? 'احفظ التعديل' : 'أضف الملاحظة'}</FileButton>
+                {editingId && <FileButton variant="ghost" onClick={() => { setEditingId(null); setDraft(''); }}>إلغاء</FileButton>}
+            </div>
+            {err && <p role="status" className="yr-muted">{err}</p>}
+        </div>
+        {notes.map(n => <div key={n.id} className="yr-note">
+            {n.text}
+            <div className="yr-note-actions">
+                <FileButton variant="secondary" compact onClick={() => startEdit(n.id)}>تعديل</FileButton>
+                <FileButton variant="ghost" compact onClick={() => remove(n.id)}>{pendingDelete === n.id ? 'تأكيد الحذف' : 'حذف'}</FileButton>
+            </div>
+        </div>)}
+        {notes.length === 0 && <Caption>لا توجد ملاحظات بعد.</Caption>}
+    </>;
+}
+
+const weekNames = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+function weekDate(delta: number) { const d = new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate() - d.getDay() + delta); return d; }
+function dayKey(d: Date) { return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; }
+function WeekNotes() {
+    const [week,setWeek] = useState(0);
+    const [active,setActive] = useState(() => {const m=location.hash.match(/[?]day=([0-6])$/);return m?Number(m[1]):new Date().getDay();});
+    const [notes,setNotes,saved] = useLocalState<Record<string,string>>('yr-weeknotes.v1', {});
+    const key = dayKey(weekDate(week*7+active));
+    const today = dayKey(new Date());
+    const long = new Intl.DateTimeFormat('ar',{day:'numeric',month:'long'});
+    return <section aria-label="ملاحظات الأسبوع" className="yr-card">
+        <h2 className="yr-site-heading">ملاحظات الأسبوع</h2>
+        <div className="yr-actions"><FileButton onClick={()=>setWeek(week-1)}>الأسبوع السابق</FileButton><FileButton onClick={()=>{setWeek(0);setActive(new Date().getDay());}}>الأسبوع الحالي</FileButton><FileButton onClick={()=>setWeek(week+1)}>الأسبوع التالي</FileButton></div>
+        <div className="yr-week">{weekNames.map((n,i)=><FileButton key={n} compact selected={active===i} onClick={()=>setActive(i)}>{n} {dayKey(weekDate(week*7+i))===today?'•':''}{notes[dayKey(weekDate(week*7+i))]?' ✓':''}</FileButton>)}</div>
+        <label className="yr-story-label">ملاحظات {weekNames[active]} · {long.format(weekDate(week*7+active))}<textarea rows={4} maxLength={2500} value={notes[key]||''} onChange={e=>{const next={...notes}; if(e.target.value)next[key]=e.target.value;else delete next[key];setNotes(next);}} placeholder="اكتب ملاحظات اليوم هنا…"/></label>
+        <Caption>كل تاريخ له ملاحظاته. الحفظ تلقائي. {saved.message}</Caption>
+    </section>;
+}
+function FaithChecklist() {
+    const t=dayKey(new Date()); const [v,save]=useLocalState<{day:string;list:boolean[]}>('yr-faith-check.v1',{day:t,list:[]});const selected=v.day===t?v.list:[];
+    return <div className="yr-card"><h2 className="yr-site-heading">يومي الإيماني</h2>{['صليت الفجر','قرأت ورد القرآن'].map((item,i)=><label className="yr-check" key={item}><input type="checkbox" checked={!!selected[i]} onChange={e=>{ const n=[false,false].map((_,j)=>i===j?e.target.checked:!!selected[j]);save({day:t,list:n}); }}/>{item}</label>)}</div>;
+}
+function Daily() {
+    return <>
+        <WeekNotes />
+        <FaithChecklist />
+        <section aria-label="حديث اليوم"><p className="yr-label" style={{ fontSize: 16 }}>حديث اليوم</p><Hadith /></section>
+        <section aria-label="المسبحة"><p className="yr-label" style={{ fontSize: 16 }}>المسبحة</p><Tasbih /></section>
+        <section aria-label="الأذكار"><p className="yr-label" style={{ fontSize: 16 }}>الأذكار المقروءة</p><Adhkar /></section>
+        <section aria-label="ملاحظاتي"><p className="yr-label" style={{ fontSize: 16 }}>ملاحظاتي</p><Notes /></section>
+    </>;
+}
+
+/* ---------------- المواقيت والتقويم والقبلة ---------------- */
+
+type Town = { id: string; label: string; region: string; lat: number; lon: number; tz: string; method?: number };
+const city = (country: string, tz: string, method: number | undefined, list: [string, number, number][]): Town[] => list.map(([label, lat, lon]) => ({ id: label, label, region: country, lat, lon, tz, ...(method ? { method } : {}) }));
+const cities: Town[] = [
+    ...city('السعودية', 'Asia/Riyadh', 4, [['جدة',21.4858,39.1925],['مكة المكرمة',21.4225,39.8262],['المدينة المنورة',24.5247,39.5692],['الرياض',24.7136,46.6753],['الدمام',26.4207,50.0888],['الخبر',26.2172,50.1971],['أبها',18.2164,42.5053],['الطائف',21.2703,40.4158],['تبوك',28.3838,36.555],['بريدة',26.326,43.975],['حائل',27.5114,41.7208]]),
+    ...city('مصر', 'Africa/Cairo', 5, [['القاهرة',30.0444,31.2357],['الجيزة',30.0131,31.2089],['الإسكندرية',31.2001,29.9187],['المنصورة',31.0409,31.3785],['طنطا',30.7865,31.0004],['الزقازيق',30.5877,31.502],['دمياط',31.4165,31.8133],['بورسعيد',31.2653,32.3019],['السويس',29.9668,32.5498],['الإسماعيلية',30.5965,32.2715],['بني سويف',29.0661,31.0994],['المنيا',28.1099,30.7503],['أسيوط',27.1809,31.1837],['سوهاج',26.5569,31.6948],['قنا',26.1551,32.716],['الأقصر',25.6872,32.6396],['أسوان',24.0889,32.8998]]),
+    ...city('الإمارات', 'Asia/Dubai', undefined, [['أبوظبي',24.4539,54.3773],['دبي',25.2048,55.2708],['الشارقة',25.3463,55.4209],['عجمان',25.4052,55.5136],['رأس الخيمة',25.7895,55.9432],['الفجيرة',25.1288,56.3265],['العين',24.2075,55.7447]]),
+    ...city('الكويت', 'Asia/Kuwait', undefined, [['مدينة الكويت',29.3759,47.9774],['حولي',29.3339,48.0291],['الفروانية',29.2772,47.973],['الجهراء',29.3375,47.6581],['الأحمدي',29.0769,48.0838]]),
+    ...city('قطر', 'Asia/Qatar', undefined, [['الدوحة',25.2854,51.531],['الريان',25.2919,51.4244],['الوكرة',25.1659,51.5976]]),
+    ...city('البحرين', 'Asia/Bahrain', undefined, [['المنامة',26.2285,50.586],['المحرق',26.2572,50.6119],['الرفاع',26.13,50.555]]),
+    ...city('عُمان', 'Asia/Muscat', undefined, [['مسقط',23.588,58.3829],['صلالة',17.0151,54.0924],['صحار',24.3461,56.7075],['نزوى',22.9333,57.5333]]),
+    ...city('الأردن', 'Asia/Amman', undefined, [['عمّان',31.9539,35.9106],['الزرقاء',32.0728,36.088],['إربد',32.5568,35.8469],['العقبة',29.5321,35.0063]]),
+    ...city('فلسطين', 'Asia/Gaza', undefined, [['القدس',31.7683,35.2137],['غزة',31.5017,34.4668],['رام الله',31.9038,35.2034],['نابلس',32.2211,35.2544],['الخليل',31.5326,35.0998]]),
+    ...city('لبنان', 'Asia/Beirut', undefined, [['بيروت',33.8938,35.5018],['طرابلس',34.4367,35.8497],['صيدا',33.5631,35.3689]]),
+    ...city('سوريا', 'Asia/Damascus', undefined, [['دمشق',33.5138,36.2765],['حلب',36.2021,37.1343],['حمص',34.7324,36.7137]]),
+    ...city('العراق', 'Asia/Baghdad', undefined, [['بغداد',33.3152,44.3661],['البصرة',30.5085,47.7804],['الموصل',36.335,43.1189],['أربيل',36.1901,44.0092],['النجف',32.0,44.3333]]),
+    ...city('اليمن', 'Asia/Aden', undefined, [['صنعاء',15.3694,44.191],['عدن',12.7855,45.0185],['تعز',13.5795,44.0209]]),
+    ...city('ليبيا', 'Africa/Tripoli', undefined, [['طرابلس',32.8872,13.1913],['بنغازي',32.1194,20.0869],['مصراتة',32.3754,15.0925]]),
+    ...city('تونس', 'Africa/Tunis', undefined, [['تونس',36.8065,10.1815],['صفاقس',34.7406,10.7603],['سوسة',35.8256,10.6084]]),
+    ...city('الجزائر', 'Africa/Algiers', undefined, [['الجزائر',36.7538,3.0588],['وهران',35.6987,-0.6349],['قسنطينة',36.365,6.6147]]),
+    ...city('المغرب', 'Africa/Casablanca', undefined, [['الرباط',34.0209,-6.8416],['الدار البيضاء',33.5731,-7.5898],['فاس',34.0181,-5.0078],['مراكش',31.6295,-7.9811],['طنجة',35.7595,-5.834]]),
+    ...city('السودان', 'Africa/Khartoum', undefined, [['الخرطوم',15.5007,32.5599],['أم درمان',15.6445,32.4777],['بورتسودان',19.6158,37.2164]]),
+    ...city('موريتانيا', 'Africa/Nouakchott', undefined, [['نواكشوط',18.0735,-15.9582]]),
+    ...city('تركيا', 'Europe/Istanbul', undefined, [['إسطنبول',41.0082,28.9784],['أنقرة',39.9334,32.8597],['إزمير',38.4237,27.1428],['بورصة',40.1885,29.061]]),
+];
+const countries = [...new Set(cities.map(c => c.region))];
+const TownCtx = createContext({custom: [] as Town[], setCustom: (_: Town[]) => {}, ready: false, message: '', id: 'جدة', setId: (_: string) => {}, choiceReady: false, choiceMessage: ''});
+const townLabel = (c: Town) => c.id.startsWith('geo:') ? `${c.label} (${c.region})` : c.label;
+function useTowns() { const state = useContext(TownCtx); const towns = [...cities, ...state.custom]; return {...state, towns, current: towns.find(x => x.id === state.id) ?? cities[0]}; }
+type GeoResult = { id: number; name: string; admin1?: string; country?: string; country_code?: string; latitude: number; longitude: number; timezone: string; feature_code?: string };
+function TownPicker() {
+    const state = useTowns();
+    const [query, setQuery] = useState('');
+    const [matches, setMatches] = useState<Town[]>([]);
+    const [message, setMessage] = useState('');
+    const [busy, setBusy] = useState(false);
+    const req = useRef<AbortController | null>(null);
+    const [country, setCountry] = useState(() => cities.find(t => t.id === state.id)?.region ?? 'السعودية');
+    useEffect(() => { const c = cities.find(t => t.id === state.id); if (c) setCountry(c.region); }, [state.id]);
+    useEffect(() => () => req.current?.abort(), []);
+    async function search() {
+        if (query.trim().length < 2) { setMessage('اكتب اسم المدينة أولًا.'); return; }
+        req.current?.abort(); const request = new AbortController(); req.current = request;
+        const timer = window.setTimeout(() => request.abort(), 9000);
+        setBusy(true); setMatches([]); setMessage('');
+        try {
+            const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({ name: query.trim().replace(/،/g, ','), count: '15', language: 'ar', format: 'json' }), { signal: request.signal });
+            if (!r.ok) throw new Error();
+            const v = await r.json();
+            const found = ((v.results ?? []) as GeoResult[]).filter(g => g.feature_code?.startsWith('PPL') && g.name && g.country && Number.isFinite(g.latitude) && Number.isFinite(g.longitude) && g.timezone).flatMap(g => {
+                try { new Intl.DateTimeFormat('ar', { timeZone: g.timezone }); } catch { return []; }
+                return [{ id: `geo:${g.id}`, label: g.name, region: [...new Set([g.admin1, g.country].filter(n => n && n !== g.name))].join('، ') || g.country!, lat: g.latitude, lon: g.longitude, tz: g.timezone, method: g.country_code === 'SA' ? 4 : g.country_code === 'EG' ? 5 : undefined }];
+            });
+            if (req.current !== request) return;
+            setMatches(found.slice(0, 8));
+            if (!found.length) setMessage('لم نجد مدينة بهذا الاسم. جرّب اسمًا آخر أو اكتب المدينة بالإنجليزي.');
+        } catch { if (req.current === request) setMessage('تعذر البحث الآن. جرّب مرة أخرى.'); }
+        finally { window.clearTimeout(timer); if (req.current === request) setBusy(false); }
+    }
+    function add(t: Town) {
+        if (!state.ready || !state.choiceReady) return;
+        const existing = state.towns.find(x => x.id === t.id || (Math.abs(x.lat - t.lat) < .04 && Math.abs(x.lon - t.lon) < .04));
+        if (existing) state.setId(existing.id);
+        else { if (state.custom.length >= 20) { setMessage('القائمة فيها ٢٠ مدينة مضافة. احذف واحدة لإضافة مدينة أخرى.'); return; } state.setCustom([...state.custom, t]); state.setId(t.id); }
+        const picked = existing ?? t;
+        setMatches([]); setQuery(''); setMessage(`تم اختيار ${townLabel(picked)} للمواقيت والقبلة.`);
+    }
+    function remove(t: Town) {
+        if (state.id === t.id) state.setId(cities[0].id);
+        state.setCustom(state.custom.filter(x => x.id !== t.id));
+        setMessage(`أُزيلت ${townLabel(t)} من مدنك.`);
+    }
+    return <>
+        <div className="yr-form" style={{ borderStyle: 'solid' }}>
+            <label>الدولة<select value={country} onChange={e => setCountry(e.target.value)}>{countries.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+            <label>المدينة<select disabled={!state.choiceReady} value={state.current.region === country && !state.current.id.startsWith('geo:') ? state.current.id : ''} onChange={e => { if (e.target.value) { state.setId(e.target.value); setMessage('تم اختيار ' + e.target.value + ' للمواقيت والقبلة.'); } }}>
+                <option value="">اختر المدينة…</option>
+                {cities.filter(t => t.region === country).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select></label>
+            <Caption>اختار الدولة أولًا، وستظهر مدنها فقط. الحساب بأم القرى للسعودية، والهيئة المصرية لمصر.</Caption>
+        </div>
+        {state.custom.length > 0 && <div className="yr-city" role="group" aria-label="مدنك المضافة">{state.custom.map(c => <FileButton key={c.id} variant="secondary" compact selected={state.current.id === c.id} disabled={!state.choiceReady} onClick={() => {state.setId(c.id);setMessage('');}}>{townLabel(c)}</FileButton>)}</div>}
+        <details className="yr-details"><summary>أضف مدينة أخرى</summary>
+            <div className="yr-form">
+                <label>اسم المدينة<input type="search" value={query} maxLength={100} placeholder="مثال: أبها أو الإسكندرية" onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !busy) void search(); }} /></label>
+                <FileButton variant="primary" disabled={busy} onClick={() => void search()}>{busy ? 'جارٍ البحث…' : 'ابحث عن المدينة'}</FileButton>
+                {matches.map(t => <FileButton key={t.id} variant="secondary" disabled={!state.ready || !state.choiceReady} onClick={() => add(t)}>{townLabel(t)}</FileButton>)}
+                {state.custom.length > 0 && <><p className="yr-label">مدنك المضافة</p><div className="yr-actions">{state.custom.map(t => <FileButton key={t.id} variant="ghost" compact disabled={!state.ready} onClick={() => remove(t)}>حذف {t.label}</FileButton>)}</div></>}
+                <Caption>البحث يرسل اسم المدينة إلى <TextLink href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</TextLink>. {state.message}</Caption>
+            </div>
+        </details>
+        {message && <p role="status" className="yr-copy">{message}</p>}
+    </>;
+}
+const prayerNames: [string, string][] = [['Fajr', 'الفجر'], ['Sunrise', 'الشروق'], ['Dhuhr', 'الظهر'], ['Asr', 'العصر'], ['Maghrib', 'المغرب'], ['Isha', 'العشاء']];
+type Prayer = { name: string; time: string };
+type Timings = { date: string; times: Prayer[]; nextDay: Prayer[] };
+const localDate = (date: Date, tz: string) => new Intl.DateTimeFormat('en-GB', {timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(date).replaceAll('/', '-');
+const localTime = (date: Date, tz: string) => new Intl.DateTimeFormat('en-GB', {timeZone:tz,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
+const secs = (time: string) => { const [h,m,s] = time.split(':').map(Number); return h*3600+m*60+(s||0); };
+function usePrayers(tick: number) {
+    const { current: c, choiceMessage } = useTowns();
+    const city = townLabel(c);
+    const [result, setResult] = useState<{ key:string; data:Timings } | null>(null);
+    const [err, setErr] = useState('');
+    const [retry, setRetry] = useState(0);
+    const [now, setNow] = useState(() => new Date());
+    const tz = c.tz;
+    const date = localDate(now, tz);
+    const key = `${c.id} ${date}`;
+    useEffect(() => { const update = () => setNow(new Date()); const timer = window.setInterval(update, tick); document.addEventListener('visibilitychange',update); return () => { clearInterval(timer); document.removeEventListener('visibilitychange',update); }; }, [tick]);
+    useEffect(() => {
+        const a = new AbortController();
+        setErr('');
+        const [d,m,y] = date.split('-').map(Number);
+        const tomorrow = localDate(new Date(Date.UTC(y,m-1,d+1,12)),tz);
+        const fetchDay = async (day: string) => {
+            const params = new URLSearchParams({ latitude: String(c.lat), longitude: String(c.lon), timezonestring: tz });
+            if (c.method) params.set('method', String(c.method));
+            const r = await fetch(`https://api.aladhan.com/v1/timings/${day}?${params}`, { signal:a.signal });
+            if (!r.ok) throw new Error();
+            const {data} = await r.json();
+            if (data?.date?.gregorian?.date !== day || data?.meta?.timezone !== tz) throw new Error();
+            const h = data?.date?.hijri;
+            const times = prayerNames.map(([k,name]) => ({ name, time: String(data?.timings?.[k] ?? '').split(' ')[0] }));
+            if (!times.every(t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t.time)) || !h?.month?.ar) throw new Error();
+            return { date: `${h.weekday.ar} ${format(Number(h.day))} ${h.month.ar} ${String(h.year).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[Number(d)])}هـ`, times };
+        };
+        void (async () => {
+            try {
+                const today = await fetchDay(date);
+                if (a.signal.aborted) return;
+                setResult({key, data: {...today, nextDay:[]}});
+                try { const nextDay = (await fetchDay(tomorrow)).times; if (!a.signal.aborted) setResult({key, data: {...today, nextDay}}); } catch { /* today's schedule remains valid */ }
+            } catch { if (!a.signal.aborted) setErr(key); }
+        })();
+        return () => a.abort();
+    }, [c.id, c.lat, c.lon, c.method, date, retry, tz]);
+    const data = result?.key === key ? result.data : null;
+    const time = localTime(now, tz);
+    const future = data?.times.find(t => t.name !== 'الشروق' && secs(t.time) > secs(time));
+    const next = future ?? data?.nextDay[0];
+    const wait = next ? Math.max(0,secs(next.time)-secs(time)+(future ? 0 : 86400)) : 0;
+    return {city,choiceMessage,data,tz, date,time,next, nextTomorrow:!!next&&!future, wait, error:err===key, retry:() => setRetry(r=>r+1)};
+}
+function PrayerRows({p}: {p: ReturnType<typeof usePrayers>}) {
+    return p.data && <div className="yr-times">{p.data.times.map(t => <div key={t.name} className="yr-time" data-next={!p.nextTomorrow && p.next?.name === t.name || undefined}><span>{t.name}</span><bdi>{t.time}</bdi></div>)}</div>;
+}
+function PrayerStatus({p}: {p: ReturnType<typeof usePrayers>}) {
+    if (!p.error) return <p className="yr-copy" role="status">جارٍ تحميل المواقيت…</p>;
+    return <><p className="yr-copy" role="status">تعذر تحميل مواقيت {p.city} الآن.</p><FileButton variant="secondary" onClick={p.retry}>حاول مرة أخرى</FileButton></>;
+}
+function AdhanAlert({p}: {p: ReturnType<typeof usePrayers>}) {
+    const [on, setOn] = useState(false);
+    const ctx = useRef<AudioContext | null>(null);
+    const lastKey = useRef('');
+    const [notice, setNotice] = useState('');
+    const [soundStatus, setSoundStatus] = useState('');
+    useEffect(() => () => { if (ctx.current) void ctx.current.close().catch(() => {}); }, []);
+    function tone(a: AudioContext) {
+        const o = a.createOscillator(); const g = a.createGain();
+        o.connect(g); g.connect(a.destination);
+        const t = a.currentTime;
+        o.frequency.value = 670;
+        g.gain.setValueAtTime(0.001,t); g.gain.linearRampToValueAtTime(.20,t+.03); g.gain.exponentialRampToValueAtTime(.001,t+.55);
+        o.start(t); o.stop(t+.6);
+        o.onended = () => { o.disconnect(); g.disconnect(); };
+    }
+    function test() {
+        try {
+            const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+            if (!Audio) throw new Error();
+            ctx.current ??= new Audio();
+            const a = ctx.current;
+            const ready = a.resume(); // unlock from the real button tap
+            tone(a);
+            void ready.then(() => setSoundStatus(a.state === 'running' ? 'تم تشغيل نغمة الاختبار.' : 'الصوت لم يبدأ. يبقى التذكير مرئيًا.')).catch(() => setSoundStatus('الصوت غير متاح هنا. يبقى التذكير مرئيًا.'));
+        } catch { setSoundStatus('الصوت غير متاح هنا. يبقى التذكير مرئيًا.'); }
+    }
+    const hit = p.data?.times.find(t => t.name !== 'الشروق' && t.time === p.time.slice(0,5));
+    const key = p.city+' '+p.date+' '+hit?.time;
+    useEffect(() => {
+        if (!on || !hit || lastKey.current === key || document.hidden) return;
+        lastKey.current = key;
+        setNotice('حان وقت صلاة ' + hit.name);
+        const a = ctx.current;
+        if (a && a.state === 'running') tone(a);
+    }, [on, key, p.time]);
+    return <><div className="yr-actions"><FileButton variant="secondary" selected={on} onClick={() => {
+        setNotice(''); setSoundStatus('');
+        if (!on) test();
+        setOn(!on);
+    }}>{on ? 'أوقف تذكير الصلاة' : 'فعّل تذكير الصلاة'}</FileButton><FileButton variant="ghost" onClick={test}>اختبر صوت التنبيه</FileButton></div><Caption>نغمة قصيرة، وليست أذانًا كاملًا. تعمل في تبويب المواقيت وهو ظاهر، ولا تعمل في الخلفية أو بعد الإغلاق.</Caption>{soundStatus && <Caption>{soundStatus}</Caption>}{on && notice && <div className="yr-adhan-banner" role="status">{notice}<button type="button" onClick={() => setNotice('')}>إخفاء</button></div>}</>;
+}
+
+function Home() {
+    const p = usePrayers(1000);
+    const [bookmark] = useLocalState<{surah:number;part:number}|null>('yr-reader-bookmark.v1',null);
+    const [custom] = useLocalState<Channel[]>('yr-channels.v1', []);
+    const [lastRadio] = useLocalState<string>('yr-last-radio.v1','');
+    const savedName = bookmark ? surahs[bookmark.surah-1]?.[1] : '';
+    const [dd,mm,yy] = p.date.split('-').map(Number);
+    const localDay = new Date(Date.UTC(yy,mm-1,dd,12));
+    const dow = localDay.getUTCDay();
+    const gregorian = new Intl.DateTimeFormat('ar-EG',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC',calendar:'gregory'}).format(localDay);
+    const board = [
+        ['/quran?resume','📖','المصحف الشريف', savedName ? 'أكمل من سورة ' + savedName : 'اقرأ أو استمع واختر الشيخ', '١١٤ سورة'],
+        ['/radio','📻','الراديو والقراء',lastRadio || 'اختر إذاعة أو قارئًا',format(baseChannels.length+custom.length)+' قناة'],
+        ['/fm','📺','البث المباشر','القاهرة والسعودية والسنة النبوية', 'فيديو وصوت'],
+        ['/library','🕌','العبادة والمكتبة','الأذكار والسنة والقصص', 'المكتبة'],
+    ];
+    const time12=(t:string)=>{const [h,m]=t.split(':').map(Number);return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'م':'ص'}`;};
+    return <div className="yr-ref-home">
+        <section className="yr-ref-hero" aria-label="مواقيت الصلاة">
+            <h1 className="yr-brand-name">🐪 <bdi>ELGAMAL</bdi> راديو</h1>
+            <div className="yr-ref-date">{p.data?.date && <><span>{p.data.date}</span> | </>}<span>{gregorian}</span></div>
+            <div className="yr-ref-week" aria-label="أيام الأسبوع">{weekNames.map((n,i)=>{const d=new Date(localDay);d.setUTCDate(dd-dow+i);return <a key={n} href={'#/daily?day='+i} aria-current={i===dow?'date':undefined}><span>{n}</span><bdi>{d.getUTCDate()}</bdi></a>})}</div>
+            {p.next ? <><div className="yr-ref-next">الصلاة القادمة: <b>{p.next.name}</b> <bdi>({p.next.time})</bdi></div><div className="yr-ref-count" dir="ltr">{[Math.floor(p.wait/3600), Math.floor(p.wait/60)%60, p.wait%60].map(v=>String(v).padStart(2,'0')).join(':')}</div></> : <PrayerStatus p={p}/>}
+            {p.data && <div className="yr-ref-prayers">{p.data.times.filter(t=>t.name!=='الشروق').map(t=><Link to="/times" key={t.name} className={p.next?.name===t.name?'yr-ref-prayer-next':''}><span>{t.name}</span><bdi>{time12(t.time)}</bdi></Link>)}</div>}
+        </section>
+        <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
+    </div>;
+}
+
+function LibraryHome(){return <div className="yr-card"><h2 className="yr-site-heading">العبادة والمكتبة</h2><div className="yr-actions">{[['/daily','الأذكار والملاحظات'],['/times','المواقيت والقبلة'],['/books','الكتب والأدعية'],['/stories','قصص الأنبياء'],['/tawashih','التواشيح'],['/lessons','الخطب والدروس'],['/more','التلاوات والبودكاست']].map(([r,n])=><Link key={r} className="file-button" to={r}>{n}</Link>)}</div></div>;}
+
+function HijriCalendar() {
+    const [grid, setGrid] = useState<{ days: { h: number; g: number; weekday: number; today: boolean }[]; offset: number; label: string } | null>(null);
+    const [err, setErr] = useState('');
+    useEffect(() => {
+        const d = new Date();
+        let cancelled = false;
+        fetch('https://api.aladhan.com/v1/gToHCalendar/' + (d.getMonth() + 1) + '/' + d.getFullYear())
+            .then(r => { if (!r.ok) throw new Error('http'); return r.json(); })
+            .then(j => {
+                if (cancelled) return;
+                const arr = j?.data;
+                if (!Array.isArray(arr) || !arr.length) throw new Error('data');
+                const wk = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+                const days = arr.map((x: { gregorian: { day: string; weekday: { en: string } }; hijri: { day: string } }) => ({
+                    h: Number(x.hijri.day), g: Number(x.gregorian.day), weekday: wk.indexOf(x.gregorian.weekday.en), today: Number(x.gregorian.day) === d.getDate(),
+                }));
+                const todayRow = arr.find((x: { gregorian: { day: string } }) => Number(x.gregorian.day) === d.getDate());
+                setGrid({ days, offset: days[0].weekday, label: todayRow ? todayRow.hijri.month.ar + ' ' + todayRow.hijri.year + 'هـ' : '' });
+            })
+            .catch(() => { if (!cancelled) setErr('تعذر تحميل التقويم الهجري الآن.'); });
+        return () => { cancelled = true; };
+    }, []);
+    if (err) return <p role="status" className="yr-copy">{err}</p>;
+    if (!grid) return <p role="status" className="yr-copy">جاري تحميل التقويم الهجري…</p>;
+    const week = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    return <div className="yr-card">
+        <p className="yr-label">التقويم الهجري والميلادي</p>
+        <div className="yr-hijri" role="grid" aria-label="التقويم الهجري والميلادي">
+            {week.map(w => <div key={w} className="yr-hijri-head">{w}</div>)}
+            {Array.from({ length: grid.offset }, (_, i) => <div key={'e' + i} className="yr-hijri-empty" />)}
+            {grid.days.map(dy => <div key={dy.g} className="yr-hijri-day" data-today={dy.today || undefined}><bdi>{format(dy.h)}</bdi><small><bdi>{format(dy.g)}</bdi>م</small></div>)}
+        </div>
+        <Caption>التقويم يعرض الشهر الميلادي الحالي. الرقم الكبير هجري والصغير ميلادي. قد يختلف دخول الشهر يومًا بحسب الرؤية الرسمية.</Caption>
+    </div>;
+}
+
+function Times() {
+    const p = usePrayers(1000);
+    return <>
+        <p className="yr-label" style={{ fontSize: 16 }}>مواقيت الصلاة</p>
+        <TownPicker />
+        {p.data ? <div className="yr-card">
+            <div className="yr-label">{p.data.date} · بتوقيت {p.city}</div>
+            {p.next && <p className="yr-next">{p.nextTomorrow ? 'غدًا: ' : 'الصلاة القادمة: '}{p.next.name} بعد <bdi>{format(Math.floor(p.wait / 3600))}</bdi> ساعة و<bdi>{format(Math.floor(p.wait / 60) % 60)}</bdi> دقيقة</p>}
+            <PrayerRows p={p} /><AdhanAlert p={p} />
+            <Caption>{p.choiceMessage}</Caption>
+        </div> : <PrayerStatus p={p} />}
+        <Caption>المصدر: <TextLink href="https://aladhan.com/prayer-times-api">AlAdhan</TextLink>. الحساب بأم القرى للسعودية، والهيئة المصرية للمساحة لمصر. في البلدان الأخرى يختار AlAdhan طريقة الحساب. راجع مسجدك للمواقيت المحلية.</Caption>
+        <HijriCalendar />
+        <Qibla />
+    </>;
+}
+
+const fallback = 'https://qiblafinder.withgoogle.com/intl/en/finder/ar';
+function canUse(feature: string) { try { const d = document as Document & { permissionsPolicy?: { allowsFeature: (f: string) => boolean }; featurePolicy?: { allowsFeature: (f: string) => boolean; features?: () => string[] } }; const p = d.permissionsPolicy ?? d.featurePolicy; if (p && 'features' in p && p.features && !p.features().includes(feature)) return true; return !p || p.allowsFeature(feature); } catch { return true; } }
+function Qibla() {
+    const { current: city } = useTowns();
+    const [override, setFix] = useState<{ lat: number; lon: number; accuracy?: number; city?: string }>();
+    const fix = override ?? { city: townLabel(city), lat: city.lat, lon: city.lon };
+    const [gps, setGps] = useState(''); const [busy, setBusy] = useState(false);
+    const [coords, setCoords] = useState(['', '']); const [coordsErr, setCoordsErr] = useState('');
+    const [heading, setHeading] = useState<number | null>(null);
+    const [motion, setMotion] = useState(''); const [listening, setListening] = useState(false);
+    const [asking, setAsking] = useState(false);
+    const token = useRef(0);
+    useEffect(() => { token.current++; setBusy(false); setGps(''); setFix(undefined); }, [city.id]);
+    const bearing = qibla(fix.lat, fix.lon);
+    const uncertainty = fix?.accuracy ?? 0;
+    const nearby = fix && Math.hypot((fix.lat - kaba[0]) * 111000, (fix.lon - kaba[1]) * 104000) <= Math.max(300, uncertainty * 4);
+    const active = bearing !== null && !nearby;
+    const gpsAllowed = typeof navigator !== 'undefined' && !!navigator.geolocation && canUse('geolocation');
+    const motionAllowed = typeof window !== 'undefined' && ('DeviceOrientationEvent' in window) && canUse('accelerometer') && canUse('gyroscope');
+    useEffect(() => {
+        if (!listening) return;
+        let shown = false;
+        function handle(raw: Event) {
+            const e = raw as CompassEvent;
+            if ((window.screen.orientation?.type?.startsWith('landscape') || Math.abs((window as Window & { orientation?: number }).orientation ?? 0) === 90) || (typeof e.beta === 'number' && Math.abs(e.beta) > 40) || (typeof e.gamma === 'number' && Math.abs(e.gamma) > 40)) return;
+            const h = compassHeading(e);
+            if (h === null) return;
+            setHeading(h); if (!shown) { shown = true; setMotion(''); }
+        }
+        window.addEventListener('deviceorientation', handle);
+        window.addEventListener('deviceorientationabsolute', handle);
+        return () => { window.removeEventListener('deviceorientation', handle); window.removeEventListener('deviceorientationabsolute', handle); };
+    }, [listening]);
+    function locate() { const current = ++token.current; setFix(undefined); setBusy(true); setGps('جارٍ تحديد موقعك…');
+        navigator.geolocation.getCurrentPosition(p => { if (current !== token.current) return; setBusy(false); setGps(''); setFix({ lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy }); }, e => { if (current !== token.current) return; setBusy(false); setGps(e.code === 1 ? 'الموقع غير مسموح به. اختر مدينة أو افتح محدد القبلة في المتصفح.' : 'لم نتمكن من تحديد موقعك. جرّب مجددًا أو اختر مدينة.'); }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+    }
+    async function start() {
+        if (listening) { setListening(false); setHeading(null); setMotion(''); return; }
+        setAsking(true); setMotion('');
+        const api = window.DeviceOrientationEvent as typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
+        try { if (api.requestPermission && await api.requestPermission() !== 'granted') { setMotion('لم تسمح بإذن الحركة. استخدم الدرجات بدل السهم.'); return; }
+            setMotion('بانتظار قراءة البوصلة…'); setListening(true);
+        } catch { setMotion('لم يُتح إذن الحركة في هذا المتصفح. استخدم الدرجات أو محدد القبلة.'); } finally { setAsking(false); }
+    }
+    function applyCoords() {
+        const cleaned = coords.map(c => normalize(c).replace(/[٫,]/g, '.').replace(/−/g, '-'));
+        const [lat, lon] = cleaned.map(Number);
+        if (cleaned.some(c => !/^[-+]?\d+(\.\d+)?$/.test(c)) || Math.abs(lat) >= 90 || Math.abs(lon) > 180) { setCoordsErr('أدخل خط عرض بين سالب ٩٠ وموجب ٩٠، وخط طول من سالب ١٨٠ إلى موجب ١٨٠.'); return; }
+        token.current++; setBusy(false); setGps(''); setCoordsErr(''); setFix({ lat, lon });
+    }
+    const live = active && heading !== null;
+    const angle = active ? norm(bearing! - (heading ?? 0)) : 0;
+    return <div className="yr-qibla-wrap">
+        <p className="yr-label" style={{ fontSize: 16 }}>اتجاه القبلة</p>
+        <p className="yr-copy">الزاوية محسوبة من وسط المدينة التي اخترتها للمواقيت. تقدر تدخل إحداثيات مختلفة للقبلة فقط، من غير حفظها أو إرسالها.</p>
+        {gpsAllowed ? <div className="yr-actions"><FileButton variant="primary" disabled={busy} onClick={locate}>استخدم موقعي</FileButton></div> : <details className="yr-details"><summary>الموقع والبوصلة غير متاحَين داخل هذه الصفحة</summary><p className="yr-copy">لتحديد القبلة بموقع هاتفك الدقيق يمكن فتح محدّد القبلة من Google في صفحة خارجية، أو اختر مدينة من القائمة واحسب الزاوية هنا.</p><div className="yr-actions"><ButtonLink variant="secondary" href={fallback}>افتح محدّد القبلة من Google</ButtonLink></div></details>}
+        {gps && <p role="status" className="yr-copy">{gps}</p>}
+        {override && <FileButton variant="secondary" compact onClick={() => setFix(undefined)}>ارجع إلى {townLabel(city)}</FileButton>}
+        <details className="yr-details"><summary>أدخل الإحداثيات يدويًا</summary><div className="yr-index">
+            {['خط العرض', 'خط الطول'].map((label, i) => <label key={label}>{label}<input dir="ltr" type="text" inputMode="decimal" value={coords[i]} onChange={e => { setCoords(c => c.map((v, j) => i === j ? e.target.value : v)); setCoordsErr(''); }} onKeyDown={e => { if (e.key === 'Enter') applyCoords(); }} placeholder={i === 0 ? '21.4858' : '39.1925'} /></label>)}
+            <FileButton variant="secondary" onClick={applyCoords}>احسب الزاوية</FileButton>{coordsErr && <p role="status" className="yr-copy">{coordsErr}</p>}</div></details>
+        <div className="yr-reader yr-qibla">
+            <div className="yr-label">{fix?.city ? 'تقريبًا من وسط ' + fix.city : fix ? (fix.accuracy !== undefined ? 'من موقعك الحالي' : 'من الإحداثيات التي أدخلتها') : 'بانتظار الموقع أو المدينة'}</div>
+            <div className="yr-dial" dir="ltr" aria-hidden="true">
+                <span className="yr-north">{live ? '↑' : 'ش'}</span>{!live && <><span className="yr-east">ق</span><span className="yr-south">ج</span><span className="yr-west">غ</span></>}
+                {active ? <svg viewBox="0 0 100 100" width="100" height="100" style={{ transform: `rotate(${angle}deg)` }}><path d="M50 4 L71 62 L50 51 L29 62 Z" fill="#10b981" /><path d="M50 96 L71 62 L50 51 L29 62 Z" fill="#94a3b8" /><circle cx="50" cy="51" r="4" fill="#fff" /></svg> : <span className="yr-dot" />}
+            </div>
+            {active ? <p className="yr-bearing"><bdi>{format(norm(Math.round(bearing!)))}°</bdi> من الشمال الحقيقي</p> : <p className="yr-bearing">{nearby ? 'أنت قريب جدًا من الكعبة؛ الزاوية غير مفيدة هنا.' : 'بانتظار الاختيار'}</p>}
+            {active && <Caption>{live ? 'السهم يتحرك مع الهاتف. اتجاهه تقريبي ويتأثر بحساس البوصلة والمعادن القريبة.' : 'السهم رسم ثابت يمثّل الزاوية، وليس اتجاه الهاتف.'}</Caption>}
+            {active && motionAllowed && <FileButton variant="secondary" disabled={asking} onClick={() => void start()}>{listening ? 'أوقف تحريك السهم' : 'فعّل تحريك السهم'}</FileButton>}
+            {active && !motionAllowed && <Caption>حساس الحركة غير متاح هنا؛ تظل الزاوية قابلة للاستخدام ببوصلة مضبوطة على الشمال الحقيقي.</Caption>}
+            {motion && <p role="status" className="yr-copy">{motion}</p>}
+        </div>
+    </div>;
+}
+
+/* ---------------- المزيد: الثيمات والتلاوات المسجلة ---------------- */
+
+type Reciter = { id: number; name: string; server: string; allowed: number[] };
+const firstReciter = { id: 123, name: 'مشاري العفاسي', server: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/', allowed: Array.from({length: 114}, (_,i) => i+1) };
+function Recitations() {
+    const [reciters, setReciters] = useState<Reciter[]>([firstReciter]);
+    const [err, setErr] = useState('');
+    const [rid, setRid] = useState(123);
+    const [surah, setSurah] = useState(1);
+    const [audioErr, setAudioErr] = useState('');
+    const audio = useRef<HTMLAudioElement>(null);
+    useEffect(() => {
+        const request = new AbortController();
+        fetch('https://www.mp3quran.net/api/v3/reciters?language=ar', {signal: request.signal})
+            .then(r => { if (!r.ok) throw new Error('http'); return r.json(); })
+            .then(j => {
+                if (request.signal.aborted) return;
+                type Edition = { server: string; surah_list: string; rewaya_id: number; surah_total: number };
+                const list = ((j?.reciters ?? []) as {id: number; name: string; moshaf?: Edition[]}[]).flatMap(r => {
+                    const editions = (r.moshaf ?? []).filter(m => /^https:\/\//.test(m.server) && m.surah_list);
+                    const m = editions.find(m => m.surah_total === 114 && m.rewaya_id === 1) ?? editions.find(m => m.surah_total === 114) ?? editions[0];
+                    if (!m) return [];
+                    const allowed = m.surah_list.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 114);
+                    return allowed.length ? [{ id: r.id, name: r.name, server: m.server.replace(/\/?$/, '/'), allowed }] : [];
+                });
+                if (!list.length) throw new Error('data');
+                setReciters([firstReciter, ...list.filter(x => x.id !== 123)]);
+            })
+            .catch(() => { if (!request.signal.aborted) setErr('تعذر تحميل باقي القرّاء. تلاوات العفاسي متاحة هنا.'); });
+        return () => request.abort();
+    }, []);
+    const reciter = reciters.find(r => r.id === rid) ?? firstReciter;
+    const src = reciter.server + String(surah).padStart(3, '0') + '.mp3';
+    return <div className="yr-card">
+        <p className="yr-label">مكتبة التلاوات المسجّلة</p>
+        <p className="yr-copy">اختر القارئ والسورة واستمع للتلاوة كاملة، من مكتبة mp3quran.net.</p>
+        {err && <p role="status" className="yr-copy">{err}</p>}
+        <div className="yr-form" style={{ borderStyle: 'solid' }}>
+            <label>القارئ
+                <select value={rid} onChange={e => { const id = Number(e.target.value); const next = reciters.find(r => r.id === id); setRid(id); if (next && !next.allowed.includes(surah)) setSurah(next.allowed[0]); setAudioErr(''); }}>
+                    {reciters.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+            </label>
+            <label>السورة
+                <select value={surah} onChange={e => { setSurah(Number(e.target.value)); setAudioErr(''); }}>
+                    {surahs.filter(([n]) => reciter.allowed.includes(n)).map(([n, nm]) => <option key={n} value={n}>{format(n)} · {nm}</option>)}
+                </select>
+            </label>
+            <audio dir="ltr" ref={audio} key={src} src={src} controls preload="none" style={{ width: '100%', minWidth: 0 }} onPlaying={() => setAudioErr('')} onError={() => setAudioErr('تعذر تشغيل التسجيل هنا. افتحه مباشرة أو جرّب قارئًا آخر.')} />
+            <div className="yr-actions"><FileButton variant="primary" onClick={() => { const a = audio.current; if (a) void a.play().catch(() => setAudioErr('تعذر تشغيل التسجيل هنا. جرّب قارئًا آخر.')); }}>شغّل التلاوة</FileButton></div>
+            <details className="yr-details"><summary>التسجيل لا يعمل؟ افتحه مباشرة</summary><div className="yr-actions"><ButtonLink variant="secondary" href={src}>افتح التسجيل مباشرة</ButtonLink></div></details>
+            {audioErr && <p role="status" className="yr-muted">{audioErr}</p>}
+        </div>
+    </div>;
+}
+
+function Stories() {
+    const [picked, setPicked] = useState(0);
+    const [status, setStatus] = useState('');
+    const audio = useRef<HTMLAudioElement>(null);
+    const current = storyEpisodes[picked];
+    const play = () => {
+        const a = audio.current;
+        if (!a) return;
+        setStatus('جارٍ تحميل الحلقة…');
+        void a.play().catch(e => { if(e.name !== 'AbortError') setStatus('تعذر التشغيل هنا. اضغط ▶ في المشغّل أو افتح الحلقة من المصدر.'); });
+    };
+    return <section aria-label="قصص الأنبياء">
+        <h2 className="yr-site-heading">قصص الأنبياء</h2>
+        <p className="yr-copy">حلقات مختارة يرويها الدكتور طارق السويدان، من البودكاست المنشور باسمه. الصوت يُشغَّل من مصدر الحلقة.</p>
+        <div className="yr-card">
+            <label className="yr-story-label">الحلقة<select value={picked} onChange={e => {setStatus('');setPicked(Number(e.target.value));}}>{storyEpisodes.map((s,i)=><option key={s.url} value={i}>{s.title}</option>)}</select></label>
+            <audio dir="ltr" key={current.url} ref={audio} src={current.url} controls preload="none" className="yr-direct-audio" aria-label="مشغّل القصص" onPlaying={() => setStatus('تعمل الحلقة الآن.')} onPause={() => setStatus('')} onError={() => setStatus('تعذر تشغيل الحلقة. افتح المصدر مباشرة.')} />
+            <div className="yr-actions"><FileButton variant="primary" onClick={play}>شغّل القصة</FileButton></div>
+            <details className="yr-details"><summary>الحلقة لا تعمل؟ افتحها من المصدر</summary><div className="yr-actions"><ButtonLink href={current.source}>افتح الحلقة من المصدر</ButtonLink></div></details>
+            {status && <p role="status" className="yr-copy">{status}</p>}
+        </div>
+        <details className="yr-details"><summary>مصدر الحلقات</summary><Caption>المصدر: <TextLink href="https://suwaidan.com/audio/stories-prophets-mp3/">صفحة سلسلة قصص الأنبياء</TextLink> · <TextLink href="https://anchor.fm/s/3568c164/podcast/rss">خلاصة البودكاست</TextLink>.</Caption></details>
+    </section>;
+}
+
+function Podcasts() {
+    const [load, setLoad] = useState(false);
+    const stream = 'https://api.hosting.thmanyah.com/episodeAudioFile/7013/file.mp3';
+    return <div className="yr-card">
+        <p className="yr-label">بودكاست مختار</p>
+        <p className="yr-copy">كيف نجعل القرآن أسلوب حياة؟ · فنجان من ثمانية</p>
+        <div className="yr-actions">
+            {!load && <FileButton variant="primary" onClick={() => setLoad(true)}>أظهر مشغّل الحلقة</FileButton>}
+        </div>
+        <details className="yr-details"><summary>رابط الحلقة الخارجي</summary><div className="yr-actions"><ButtonLink variant="secondary" href="https://blog.thmanyah.com/post/1ms2dqy1ar_1jhggnmybp">صفحة الحلقة على ثمانية</ButtonLink></div></details>
+        {load && <><audio dir="ltr" src={stream} controls preload="none" aria-label="مشغّل حلقة فنجان" style={{width:'100%',marginBlockStart:8}}/><Caption>اضغط تشغيل في المشغّل واستمع داخل الصفحة.</Caption></>}
+    </div>;
+}
+
+function More() {
+    const { theme, setTheme, ready } = useContext(ThemeCtx);
+    return <>
+        <p className="yr-label" style={{ fontSize: 16 }}>المظهر</p>
+        <div className="yr-card">
+            <p className="yr-copy">اختار شكل التطبيق، ويُحفظ اختيارك على جهازك.</p>
+            <div className="yr-actions" role="group" aria-label="الوضع الليلي والنهاري">
+                <FileButton variant="secondary" compact selected={theme.mode === 'dark'} onClick={() => { if (ready) setTheme({ ...theme, mode: 'dark' }); }}>ليلي</FileButton>
+                <FileButton variant="secondary" compact selected={theme.mode === 'light'} onClick={() => { if (ready) setTheme({ ...theme, mode: 'light' }); }}>نهاري</FileButton>
+            </div>
+            <p className="yr-label">لون التمييز</p>
+            <div className="yr-swatches" role="group" aria-label="لون التمييز">
+                {(['emerald', 'gold', 'blue'] as const).map(a => <button key={a} type="button" className={'yr-swatch yr-swatch-' + a} data-on={theme.accent === a || undefined} onClick={() => { if (ready) setTheme({ ...theme, accent: a }); }} aria-label={a === 'emerald' ? 'أخضر زمردي' : a === 'gold' ? 'ذهبي' : 'أزرق'} />)}
+            </div>
+        </div>
+        <Recitations />
+        <Podcasts />
+        <details className="yr-details"><summary>المصادر</summary>
+            <p className="yr-copy">البث الإذاعي والتلاوات: <TextLink href="https://mp3quran.net">mp3quran.net</TextLink> · النص العثماني: <TextLink href="https://tanzil.net">Tanzil</TextLink> · التفسير الميسر: <TextLink href="https://alquran.cloud">AlQuran Cloud</TextLink> · المواقيت والتقويم: <TextLink href="https://aladhan.com">AlAdhan</TextLink> · الاستماع بالسورة: <TextLink href="https://quran.com/ar">Quran.com</TextLink> · الأذكار: <TextLink href="https://sunnah.com/hisn">حصن المسلم</TextLink></p>
+        </details>
+    </>;
+}
+
+/* ---------------- التطبيق ---------------- */
+
+type AlarmEntry = { id: number; at: number; label: string; tone?: string };
+const adhanSounds: Record<string,string> = { makkah: 'https://cdn.aladhan.com/audio/adhans/a1.mp3', madinah: 'https://cdn.aladhan.com/audio/adhans/a2.mp3' };
+function useAlarm() {
+    const [alarms,setAlarms] = useLocalState<AlarmEntry[]>('yr-alarms.v1',[]);
+    const [armed,setArmed] = useState(false);
+    const clip = useRef<HTMLAudioElement|null>(null);
+    const [tone,setTone] = useLocalState('yr-alarm-tone.v1','beep');
+    const [ring,setRing] = useState<AlarmEntry|null>(null);
+    const audio = useRef<AudioContext|null>(null);
+    const [status,setStatus] = useState('');
+    function beep(a: AudioContext) {
+        const osc = a.createOscillator(), gain = a.createGain(); osc.frequency.value=710; osc.connect(gain); gain.connect(a.destination); const t=a.currentTime;
+        gain.gain.setValueAtTime(.001,t); gain.gain.linearRampToValueAtTime(.19,t+.07); gain.gain.exponentialRampToValueAtTime(.001,t+.65);
+        osc.start(t); osc.stop(t+.7); osc.onended=()=>{osc.disconnect();gain.disconnect();};
+    }
+    function enable() {
+        try { const Audio=window.AudioContext ?? (window as Window & {webkitAudioContext?: typeof AudioContext}).webkitAudioContext; if(!Audio)throw Error();
+            const a=audio.current ?? (audio.current=new Audio()); void a.resume().then(()=>{setArmed(a.state==='running');setStatus('صوت المنبه جاهز لهذه الجلسة.');}).catch(()=>setStatus('تعذر تفعيل الصوت؛ سيظهر التنبيه على الشاشة.')); if (adhanSounds[tone]) { const el=clip.current??(clip.current=new Audio()); el.src=adhanSounds[tone]; el.loop=false; void el.play().catch(()=>setStatus('تعذر تشغيل الأذان التجريبي؛ جرّب النغمة.')); } else beep(a);
+        } catch {setStatus('تعذر تفعيل الصوت؛ سيظهر التنبيه على الشاشة.');}
+    }
+    function add(time: string,label: string) {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {setStatus('اختار وقت المنبه.');return;}
+        const [h,m]=time.split(':').map(Number); const d=new Date(); d.setHours(h,m,0,0); if(d.getTime()<=Date.now())d.setDate(d.getDate()+1);
+        setAlarms([...alarms,{id:Date.now(),at:d.getTime(),label:label.trim()||'المنبه',tone}]); setStatus('تم حفظ المنبه.');
+    }
+    function dismiss(snooze: boolean) {
+        if (!ring) return;
+        clip.current?.pause();
+        setAlarms(alarms.filter(a=>a.id!==ring.id).concat(snooze?[{...ring,at:Date.now()+300000}]:[]));setRing(null);
+    }
+    useEffect(()=>{
+        function tick(){if(document.hidden||ring)return;const current=alarms.find(a=>a.at<=Date.now());if(current)setRing(current);}
+        const t=window.setInterval(tick,1000);tick();document.addEventListener('visibilitychange',tick);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',tick);};
+    },[alarms,ring]);
+    useEffect(()=>{if(!ring||!armed)return;let t: number|undefined; let done=false;
+        const useBeep=()=>{if(done)return;const chime=()=>{const a=audio.current;if(a?.state==='running'&&!document.hidden)beep(a);};chime();t=window.setInterval(chime,1600);};
+        const src=ring.tone && adhanSounds[ring.tone];
+        if(src){const el=clip.current??(clip.current=new Audio());el.src=src;el.loop=true;void el.play().catch(useBeep);}else useBeep();
+        return()=>{done=true;clearInterval(t);clip.current?.pause();};
+    },[ring,armed]);
+    return {alarms,armed,status,ring,enable,add,dismiss,tone,setTone,remove:(id:number)=>setAlarms(alarms.filter(a=>a.id!==id))};
+}
+const AlarmCtx = createContext<ReturnType<typeof useAlarm>|null>(null);
+function AlarmPage() {
+    const a = useContext(AlarmCtx)!; const [time,setTime]=useState('');const [label,setLabel]=useState('');
+    const date=new Intl.DateTimeFormat('ar',{weekday:'long',hour:'numeric',minute:'numeric'});
+    return <div className="yr-card"><h2 className="yr-site-heading">المنبه</h2><p className="yr-copy">المنبه يعمل لما تسيب الموقع مفتوح وقدامك. لو قفلت Safari أو قفلت الشاشة استخدم منبه الآيفون بدلًا منه.</p><div className="yr-form"><label>الوقت بتوقيت جهازك<input aria-label="وقت المنبه" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>اسم المنبه<input aria-label="اسم المنبه" maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} placeholder="مثلاً: صلاة الفجر"/></label><label>صوت المنبه<select value={a.tone} onChange={e=>a.setTone(e.target.value)}><option value="beep">نغمة المنبه</option><option value="makkah">الأذان الأول</option><option value="madinah">الأذان الثاني</option></select></label><div className="yr-actions"><FileButton variant="primary" onClick={()=>a.add(time,label)}>احفظ المنبه</FileButton><FileButton selected={a.armed} onClick={a.enable}>اختبر وفعّل صوت المنبه</FileButton></div></div>{a.status&&<p role="status">{a.status}</p>}{a.alarms.map(x=><div className="yr-note" key={x.id}>{date.format(new Date(x.at))} · {x.label} <FileButton compact onClick={()=>a.remove(x.id)}>حذف</FileButton></div>)}</div>;
+}
+const lessons = [
+    {name:'فضل الصلاة وكفر تاركها',src:'https://d1.islamhouse.com/data/ar/ih_sounds/single_02/ar_Fadl_Salat_Kofr_Tarkeha.mp3', link:'https://l.islamhouse.com/ar/audios/2827450/'},
+    {name:'وبالوالدين إحسانًا',src:'https://d1.islamhouse.com/data/ar/ih_sounds/single_3/ar_Be_Waledayn_E7sana.mp3',link:'https://islamhouse.com/ar/audios/480988/'},
+];
+function Books() {
+    const [book, setBook] = useState<'bukhari'|'muslim'|'hisn'>('bukhari');
+    const items = hadiths.filter(h => book !== 'hisn' && h.book.includes(book === 'bukhari' ? 'البخاري' : 'مسلم'));
+    const src = book === 'bukhari' ? 'https://sunnah.com/bukhari' : book === 'muslim' ? 'https://sunnah.com/muslim' : 'https://sunnah.com/hisn';
+    return <>
+        <div className="yr-actions">{([['bukhari','صحيح البخاري'],['muslim','صحيح مسلم'],['hisn','حصن المسلم']] as const).map(([k,n]) => <FileButton key={k} variant="secondary" selected={book===k} onClick={() => setBook(k)}>{n}</FileButton>)}</div>
+        {book === 'hisn' ? <div className="yr-card"><p className="yr-label">أذكار الصباح</p>{adhkar.morning.map((a,i) => <p key={'m'+i} className="yr-script">{a.text} <Caption>تُقال {format(a.count)} {a.count>2?'مرات':'مرة'}</Caption></p>)}<p className="yr-label">أذكار المساء</p>{adhkar.evening.map((a,i) => <p key={'e'+i} className="yr-script">{a.text} <Caption>تُقال {format(a.count)} {a.count>2?'مرات':'مرة'}</Caption></p>)}</div>
+        : items.map(h => <article className="yr-card" key={h.url}><strong>{h.title}</strong><blockquote className="yr-script">«{h.text}»</blockquote><Caption>{h.book} · حديث {format(h.number)}</Caption></article>)}
+        <div className="yr-card"><strong>ذكر السجود</strong><p>سُبْحَانَ رَبِّيَ الْأَعْلَى</p></div>
+        <details className="yr-details"><summary>قراءة الكتاب كاملًا خارج الصفحة</summary><p className="yr-copy">هذه مختارات تُقرأ داخل الصفحة. الكتاب كاملًا على <TextLink href={src}>sunnah.com</TextLink>.</p></details>
+    </>;
+}
+
+function Library({section}: {section:'books'|'tawashih'|'lessons'}) {
+    const title = {books:'الكتب والأدعية',tawashih:'التواشيح والابتهالات',lessons:'الخطب والدروس'}[section];
+    return <section><h2 className="yr-site-heading">{title}</h2>
+        {section==='books' && <Books/>}
+        {section==='tawashih' && <div className="yr-card"><p>تسجيلات من أرشيف إذاعة القرآن الكريم المصرية. الموقع الرسمي لا يتيح تشغيلها داخل صفحتنا، فهي الاستثناء الوحيد الذي يفتح صفحة الإذاعة.</p><details className="yr-details"><summary>افتح التسجيلات على موقع الإذاعة</summary><div className="yr-actions"><ButtonLink href="https://misrquran.gov.eg/audio-details/17632b62-3c1c-43be-802f-1a0d0c9b74f2">نصر الدين طوبار: يا من له في يثرب روضات</ButtonLink><ButtonLink href="https://misrquran.gov.eg/audio-details/df27fd8f-e0d1-4532-834b-088827821ed7">يا إلهي لبيك</ButtonLink></div></details></div>}
+        {section==='lessons' && <>{lessons.map(l=><div className="yr-card" key={l.src}><strong>{l.name}</strong><audio dir="ltr" className="yr-direct-audio" controls preload="none" src={l.src}/></div>)}<details className="yr-details"><summary>مصدر الخطب</summary>{lessons.map(l=><Caption key={l.link}><TextLink href={l.link}>{l.name}</TextLink> · دار الإسلام</Caption>)}</details></>}
+        </section>;
+}
+const menuTabs = [['/','🏠','الرئيسية'],['/quran','📖','المصحف'],['/radio','📻','الراديو'],['/daily','📿','اليومية'],['/library','🕌','العبادة والمكتبة'],['/times','🕌','المواقيت'],['/stories','📚','القصص'],['/more','♫','المزيد'],['/alarm','⏰','المنبه'],['/fm','📺','قنوات البث المباشر'],['/books','📚','الكتب والأدعية'],['/tawashih','🎤','التواشيح'],['/lessons','🎧','الخطب والدروس']];
+function LayoutTop() {
+    const {current} = useTowns();const {theme,setTheme,ready}=useContext(ThemeCtx); const panel=useRef<HTMLDialogElement>(null);
+    return <><div className="yr-topbar yr-ref-top"><FileButton onClick={()=>panel.current?.showModal()}>☰ القائمة</FileButton><Link className="file-button yr-ref-city" to="/times">📍 {current.label} ⌄</Link><div className="yr-ref-icons"><a href="#/radio?favorites" aria-label="المفضلة">⭐</a><a href="#/radio?search" aria-label="البحث عن قناة">🔍</a><a href="#/daily" aria-label="ملاحظاتي">📝</a></div></div><dialog ref={panel} className="yr-menu" aria-label="القائمة"><strong>🐪 الجمل راديو</strong><div>{menuTabs.map(([to,icon,n])=><a className="file-button" key={to} href={'#'+to} onClick={()=>panel.current?.close()}>{icon} {n}</a>)}</div><FileButton onClick={()=>{if(ready)setTheme({...theme,mode:theme.mode==='dark'?'light':'dark'});}}>{theme.mode==='dark'?'☀ نهاري':'☾ ليلي'}</FileButton><FileButton onClick={()=>panel.current?.close()}>اقفل القائمة</FileButton></dialog></>;
+}
+export function App() {
+    const [theme, setTheme, themeSaved] = useLocalState<Theme>('yr-theme.v1', { mode: 'dark', accent: 'emerald' });
+    const [edit, setEdit] = useState(false);
+    const alarm = useAlarm();
+    const onHome = usePath()==='/';
+    const [customTowns, setCustomTowns, townsSaved] = useLocalState<Town[]>('yr-cities.v1', []);
+    const [townId, setTownId, townSaved] = useLocalState<string>('ray-city.v1', 'جدة');
+    return <FileCard lang="ar" dir="rtl">
+        <ThemeCtx.Provider value={{ theme, setTheme, ready: themeSaved.ready }}>
+        <EditCtx.Provider value={edit}>
+        <TownCtx.Provider value={{custom: customTowns, setCustom: setCustomTowns, ready: townsSaved.ready, message: townsSaved.message, id: townId, setId: setTownId, choiceReady: townSaved.ready, choiceMessage: townSaved.message}}>
+        <AlarmCtx.Provider value={alarm}>
+        <div className="yr-app" data-theme={theme.mode} data-accent={theme.accent}>
+            
+            <LayoutTop />
+            {!onHome && <div className="yr-brand">
+                <img className="yr-cover" src={banner} alt="رسم توضيحي لمصحف وهلال" />
+                <div>
+                    <h1 className="yr-brand-name">🐪 الجمل راديو</h1>
+                    <div className="yr-brand-sub">راديو قرآن حي، مصحف وتفسير، أذكار، مواقيت وقبلة. من المتصفح مباشرة، بلا تنزيل.</div>
+                </div>
+            </div>}
+            {!onHome && <div className="yr-toolbar">
+                <FileButton variant="secondary" compact onClick={() => { if (themeSaved.ready) setTheme({ ...theme, mode: theme.mode === 'dark' ? 'light' : 'dark' }); }}>{theme.mode === 'dark' ? '☀️ نهاري' : '🌙 ليلي'}</FileButton>
+                <FileButton variant="secondary" compact selected={edit} onClick={() => setEdit(!edit)}>{edit ? 'إنهاء تعديلات الجهاز' : 'تعديلات جهازي'}</FileButton>
+            </div>}
+            {edit && <p className="yr-copy">لإضافة قناة افتح الراديو. للحديث والملاحظات افتح اليومية. الحفظ على هذا المتصفح فقط، ولا يغيّر نسخة الزوار.</p>}
+            <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{menuTabs.slice(0,3).map(([to,icon,n])=><NavLink to={to} key={to}><span aria-hidden="true">{icon}</span>{n}</NavLink>)}<Link className="yr-ref-quick" to="/radio">▶️ افتح التشغيل</Link></nav>
+            {alarm.ring&&<div className="yr-alarm-ring" role="alert"><strong>⏰ {alarm.ring.label}</strong><FileButton onClick={()=>alarm.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>alarm.dismiss(true)}>غفوة ٥ دقائق</FileButton></div>}
+            <Routes>
+                <Route path="/" element={<Home />} />
+                <Route path="/radio" element={<Radio />} />
+                <Route path="/quran" element={<Quran />} />
+                <Route path="/daily" element={<Daily />} />
+                <Route path="/times" element={<Times />} />
+                <Route path="/stories" element={<Stories />} />
+                <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
+                <Route path="/library" element={<LibraryHome/>} />
+                <Route path="/books" element={<Library section="books"/>} />
+                <Route path="/tawashih" element={<Library section="tawashih"/>} />
+                <Route path="/lessons" element={<Library section="lessons"/>} />
+                <Route path="/alarm" element={<AlarmPage />} />
+                <Route path="/more" element={<More />} />
+            </Routes>
+
+            <Closing>راديو ومصحف وتفسير وأذكار ومواقيت وتقويم وقبلة · نسخة للمتصفح، بلا تنزيل.</Closing>
+        </div>
+        </AlarmCtx.Provider>
+        </TownCtx.Provider>
+        </EditCtx.Provider>
+        </ThemeCtx.Provider>
+    </FileCard>;
+          }
