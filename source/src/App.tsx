@@ -6,7 +6,7 @@ import {readerVoices} from './reciterCatalog';
 import {hadiths} from './hadith';
 import {dailyHadiths} from './dailyHadith';
 import {storyEpisodes} from './storyEpisodes';
-import {podcastShows} from './podcasts';
+import {podcastShows,sermonTopics} from './podcasts';
 import {countryCodes} from './countryCodes';
 import {mediaCatalog} from './mediaCatalog';
 import {channels as baseChannels, Channel} from './radio';
@@ -138,7 +138,8 @@ function useRadioEngine() {
         tryHandler('pause',stop);tryHandler('stop',stopFully);
         return()=>{tryHandler('play',null);tryHandler('pause',null);tryHandler('stop',null);session.metadata=null;session.playbackState='none';};
     },[current,playing,status]);
-    return { audio, video, current, source, status, error, showVideo, speed, sleepMin, playing, playback, setPlayback, start, stop, stopFully, clear, pauseForAdhan, sleep, setSpeed, setError, playerEvents };
+    const playbackToken=()=>attempt.current;
+    return { playbackToken, audio, video, current, source, status, error, showVideo, speed, sleepMin, playing, playback, setPlayback, start, stop, stopFully, clear, pauseForAdhan, sleep, setSpeed, setError, playerEvents };
 }
 const RadioCtx = createContext<ReturnType<typeof useRadioEngine> | null>(null);
 function useEngine() { return useContext(RadioCtx)!; }
@@ -1528,25 +1529,42 @@ function Kids(){return <div className="yr-card"><h2 className="yr-site-heading">
     <Link className="yr-ref-tile" to="/tawashih"><span aria-hidden="true">🎵</span><strong>إنشاد وتواشيح</strong><p>تواشيح دينية من غير أغاني</p></Link>
 </div></div>;}
 type PlaySchedule={id:string;channel:Channel;startAt:number;stopAt:number;label:string};
+function usePlayScheduler(engine:ReturnType<typeof useRadioEngine>){
+    const [stored,save]=useLocalState<PlaySchedule[]>('yr-play-schedule.v1',[]);
+    const schedules=Array.isArray(stored)?stored:[];
+    const fired=useRef(new Set<string>());
+    const owner=useRef<{id:string;stopAt:number;token:number}|null>(null);
+    const current=useRef({schedules,engine,save});current.current={schedules,engine,save};
+    useEffect(()=>{
+        function tick(){
+            const {schedules,engine,save}=current.current;
+            const now=Date.now(), userPlayback=engine.playbackToken();
+            if(owner.current&&(now>=owner.current.stopAt||!schedules.some(x=>x.id===owner.current?.id))){
+                if(owner.current.token===userPlayback)engine.stopFully();
+                owner.current=null;
+            }
+            const keep=schedules.filter(x=>x.stopAt>now);
+            if(keep.length!==schedules.length)save(keep);
+            if(document.hidden)return;
+            const due=keep.filter(x=>x.startAt<=now&&now-x.startAt<60000&&!fired.current.has(x.id)).sort((a,b)=>b.startAt-a.startAt);
+            for(const x of due)fired.current.add(x.id);
+            const next=due[0];if(!next)return;
+            const before=engine.playbackToken();
+            engine.start(next.channel,next.channel.audioUrl?'audio-only':'live');
+            const token=engine.playbackToken();if(token!==before)owner.current={id:next.id,stopAt:next.stopAt,token};
+        }
+        const t=window.setInterval(tick,1000);document.addEventListener('visibilitychange',tick);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',tick);};
+    },[]);
+    return {schedules,save};
+}
+const ScheduleCtx=createContext<ReturnType<typeof usePlayScheduler>|null>(null);
 function PlayScheduler(){
-    const engine=useEngine();
     const [custom]=useLocalState<Channel[]>('yr-channels.v1',[]);
-    const [schedules,setSchedules]=useLocalState<PlaySchedule[]>('yr-play-schedule.v1',[]);
+    const {schedules,save:setSchedules}=useContext(ScheduleCtx)!;
     const [status,setStatus]=useState('');
     const [chId,setChId]=useState('');const [startTime,setStartTime]=useState('');const [stopMins,setStopMins]=useState('30');
     const all=[...baseChannels,...custom];
     const fmtT=(t:number)=>new Intl.DateTimeFormat('ar',{weekday:'long',hour:'numeric',minute:'numeric'}).format(new Date(t));
-    useEffect(()=>{
-        function tick(){
-            if(document.hidden)return;const now=Date.now();let changed=false;
-            for(const sc of schedules){
-                if(sc.startAt<=now&&now<sc.stopAt&&engine.current?.id!==sc.channel.id&&!engine.playing){engine.start(sc.channel,sc.channel.audioUrl?'audio-only':'live');setStatus('بدأ التشغيل المجدول: '+sc.channel.name);changed=true;}
-                if(sc.stopAt<=now){if(engine.current?.id===sc.channel.id)engine.stopFully();setSchedules(schedules.filter(x=>x.id!==sc.id));changed=true;}
-            }
-            if(changed)setSchedules(prev=>prev.filter(x=>x.stopAt>Date.now()));
-        }
-        const t=window.setInterval(tick,10000);tick();document.addEventListener('visibilitychange',tick);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',tick);};
-    },[schedules,engine.current?.id,engine.playing]);
     function add(){
         const ch=all.find(x=>x.id===chId);const mins=Number(stopMins);
         if(!ch){setStatus('اختر الإذاعة أو القارئ.');return;}
@@ -1557,7 +1575,7 @@ function PlayScheduler(){
         setStatus('تم ضبط المؤقت. يعمل والموقع مفتوح أمامك.');
     }
     return <section className="yr-card" aria-label="مؤقت التشغيل"><h2 className="yr-site-heading">⏱ مؤقت التشغيل</h2>
-        <p className="yr-copy">حدد القناة ووقت البدء ومدة التشغيل، فيشتغل تلقائيًا ويقفل في وقته. يعمل والموقع مفتوح أمامك، مثل تنبيه الأذان.</p>
+        <p className="yr-copy">حدد القناة ووقت البدء ومدة التشغيل، فيشتغل تلقائيًا ويقفل في وقته. عند الموعد تستبدل القناة أي بث جارٍ. اترك الموقع ظاهرًا، وقد يمنع المتصفح التشغيل التلقائي قبل أن تشغّل صوتًا بنفسك في هذه الجلسة. المواعيد بتوقيت جهازك.</p>
         <div className="yr-form">
         <label>القناة<select value={chId} onChange={e=>setChId(e.target.value)} aria-label="اختر القناة"><option value="">اختر…</option>{all.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         <label>يبدأ الساعة<input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} aria-label="وقت البدء"/></label>
@@ -1586,16 +1604,37 @@ function AudioLibrary(){
 const videoLessons:{show:string;artist:string;items:[string,string][];playlist?:string}[]=[
  {show:'فاهم · تذوق العبادات',artist:'د. أحمد العربي',playlist:'PLSFJcWy6euuDj6XSqBM-MmKhCyrXK_ywv',items:[]},
  {show:'دروس أمجد سمير',artist:'أمجد سمير',items:[['-uTVAQc_Exg','منزلة التفكر · الدرس الثاني'],['X35X4a2E1-M','منزلة التفكر · الدرس الأول'],['8I319dwApPU','وتحسبونه هينا · حادثة الإفك ٢'],['2SRqTCd3UkY','بل هو خير لكم · حادثة الإفك ١'],['H6eSb1eQcTc','منزلة المحاسبة · الدرس الثاني'],['tle7HHrKkPg','منزلة المحاسبة · الدرس الأول'],['rsyja8usgKc','غض البصر · الدرس الثاني'],['PmpfSBNnKAo','غض البصر · الدرس الأول']]},
+ {show:'دروس سمير مصطفى',artist:'الشيخ سمير مصطفى',items:[['mU49h5d4Zto','فقه القلوب · هل قلبك سليم؟'],['v7EBfZAAfyk','قصة بني إسرائيل'],['eGDJlFCjbko','الإخلاص'],['Ceb7rErZqZg','قصة التيه ٤٠ عامًا'],['Zbc42ouNMdQ','عن الزواج'],['nhktlBvnuWs','على أعتاب فتح مصر']]},
 ];
 function VideoLessons(){
     const engine=useEngine();const [active,setActive]=useState<string|null>(null);const [vid,setVid]=useState<[string,string]|null>(null);
     useEffect(()=>{if(engine.status==='loading'||engine.status==='playing'){setActive(null);setVid(null);}},[engine.status]);
     const src=vid?'https://www.youtube-nocookie.com/embed/'+vid[0]+'?rel=0':active?'https://www.youtube-nocookie.com/embed/videoseries?list='+active+'&rel=0':'';
     return <div className="yr-card"><h3>دروس مرئية</h3><p className="yr-copy">دروس مصوّرة من قنواتها الرسمية على YouTube تُعرض داخل الصفحة.</p>
-    {videoLessons.map(v=><div className="yr-inshad-row" key={v.show}><span><strong>{v.show}</strong><br/><small>{v.artist}</small></span><div className="yr-actions">{v.playlist&&<FileButton compact selected={active===v.playlist&&!vid} onClick={()=>{if(active===v.playlist){setActive(null);setVid(null);return;}engine.stopFully();setActive(v.playlist!);setVid(null);}}>{active===v.playlist&&!vid?'اقفل المشغّل':'سلسلة كاملة'}</FileButton>}{v.items.length>0&&<FileButton compact onClick={()=>{if(vid){setVid(null);setActive(null);return;}engine.stopFully();setVid(v.items[0]);setActive(null);}}>{vid?'اقفل المشغّل':'افتح الدروس'}</FileButton>}</div></div>)}
-    {vid&&<div className="yr-actions">{videoLessons[1].items.map(([id,t])=><FileButton key={id} compact selected={vid[0]===id} onClick={()=>{engine.stopFully();setVid([id,t]);}}>{t}</FileButton>)}</div>}
-    {(vid||active)&&<div className="yr-inshad-shell"><iframe className="yr-inshad-frame" title={vid?vid[1]:'سلسلة فاهم'} src={src} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen sandbox="allow-scripts allow-same-origin allow-presentation"/><Caption>{vid?'دروس أمجد سمير · قناته الرسمية':'فاهم بودكاست · القناة الرسمية'}</Caption></div>}
+    {videoLessons.map(v=><div className="yr-inshad-row" key={v.show}><span><strong>{v.show}</strong><br/><small>{v.artist}</small></span><div className="yr-actions">{v.playlist&&<FileButton compact selected={active===v.playlist&&!vid} onClick={()=>{if(active===v.playlist){setActive(null);setVid(null);return;}engine.stopFully();setActive(v.playlist!);setVid(null);}}>{active===v.playlist&&!vid?'اقفل المشغّل':'سلسلة كاملة'}</FileButton>}{v.items.length>0&&<FileButton compact onClick={()=>{if(vid&&v.items.some(x=>x[0]===vid[0])){setVid(null);return;}engine.stopFully();setActive(null);setVid(v.items[0]);}}>{vid&&v.items.some(x=>x[0]===vid[0])?'اقفل المشغّل':'افتح الدروس'}</FileButton>}</div></div>)}
+    {vid&&<div className="yr-actions">{videoLessons.filter(v=>v.items.some(x=>x[0]===vid[0])).flatMap(v=>v.items).map(([id,t])=><FileButton key={id} compact selected={vid[0]===id} onClick={()=>{engine.stopFully();setVid([id,t]);}}>{t}</FileButton>)}</div>}
+    {(vid||active)&&<div className="yr-inshad-shell"><iframe className="yr-inshad-frame" title={vid?vid[1]:'سلسلة فاهم'} src={src} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen sandbox="allow-scripts allow-same-origin allow-presentation"/><Caption>{vid?(videoLessons.find(v=>v.items.some(x=>x[0]===vid[0]))?.artist??'الدرس')+' · YouTube':'فاهم بودكاست · القناة الرسمية'} · <TextLink href={vid?'https://www.youtube.com/watch?v='+vid[0]:'https://www.youtube.com/playlist?list='+active}>افتح المصدر إذا تعذّر العرض</TextLink></Caption></div>}
     </div>;
+}
+const duaTopics=[
+    {title:'أدعية يوم عرفة',note:'أدعية من القرآن يمكن الدعاء بها يوم عرفة وفي سائر الأيام، بلا عدد مخصوص.',entries:[['الدعاء بخير الدنيا والآخرة',surahs[1][2][200],'البقرة ٢٠١','https://quran.com/2/201'],['دعاء بالهداية والثبات',surahs[2][2][7],'آل عمران ٨','https://quran.com/3/8']]},
+    {title:'دعاء ليلة القدر',note:'الدعاء الذي علّمه النبي ﷺ لعائشة رضي الله عنها.',entries:[['دعاء العفو','اللَّهُمَّ إِنَّكَ عَفُوٌّ تُحِبُّ الْعَفْوَ فَاعْفُ عَنِّي','سنن ابن ماجه ٣٨٥٠','https://sunnah.com/ibnmajah:3850']]},
+    {title:'أدعية المسلم اليومية',note:'مختارات بألفاظها ومصادرها.',entries:[['عند النوم','بِاسْمِكَ اللَّهُمَّ أَمُوتُ وَأَحْيَا','صحيح البخاري ٦٣٢٤','https://sunnah.com/bukhari:6324'],['عند الاستيقاظ','الْحَمْدُ لِلَّهِ الَّذِي أَحْيَانَا بَعْدَ مَا أَمَاتَنَا وَإِلَيْهِ النُّشُورُ','صحيح البخاري ٦٣٢٤','https://sunnah.com/bukhari:6324'],['المغفرة والرحمة والهداية والرزق','اللَّهُمَّ اغْفِرْ لِي وَارْحَمْنِي وَاهْدِنِي وَارْزُقْنِي','صحيح مسلم ٢٦٩٧','https://sunnah.com/muslim:2697a']]},
+];
+function DuaLibrary(){
+    const [selected,pick]=useState(0);const group=duaTopics[selected];
+    return <><section className="yr-card" aria-label="أدعية مأثورة"><h2 className="yr-site-heading">أدعية مأثورة</h2><div className="yr-actions" role="group" aria-label="أقسام الدعاء">{duaTopics.map((t,i)=><FileButton key={t.title} selected={selected===i} onClick={()=>pick(i)}>{t.title}</FileButton>)}</div><p className="yr-copy">{group.note}</p>{group.entries.map(([title,text,source,url])=><article className="yr-note" key={title}><strong>{title}</strong><p className="yr-script">{text}</p><TextLink href={url}>{source}</TextLink></article>)}{selected===0&&<Caption>نص القرآن من <TextLink href="https://tanzil.net/download">مشروع تنزيل</TextLink>.</Caption>}</section><PersonalDuas/></>;
+}
+const sermonRefs={الصلاة:[4,103], 'فضل الصيام':[2,183], الزكاة:[2,43], الصدقة:[2,261], 'فضل السنن':null} as const;
+function Sermons(){
+    const engine=useEngine();
+    const [topic,pick]=useState<keyof typeof sermonTopics>('الصلاة');
+    const ref=sermonRefs[topic];const [surah,ayah]=ref??[1,1];
+    return <section className="yr-card" aria-label="خطب ودروس حسب الموضوع"><h3>خطب ودروس حسب الموضوع</h3>
+      <div className="yr-actions" role="group" aria-label="مواضيع الخطب">{(Object.keys(sermonTopics) as (keyof typeof sermonTopics)[]).map(k=><FileButton key={k} selected={k===topic} onClick={()=>pick(k)}>{k}</FileButton>)}</div>
+      {ref?<details className="yr-details"><summary>آية في {topic} · {surahs[surah-1][1]} {format(ayah)}</summary><p className="yr-script">{surahs[surah-1][2][ayah-1]}</p><Caption>النص العثماني من <TextLink href="https://tanzil.net/download">مشروع تنزيل</TextLink>.</Caption></details>:<Caption><TextLink href="https://sunnah.com/muslim:728a">فضل صلاة اثنتي عشرة ركعة تطوعًا · صحيح مسلم ٧٢٨</TextLink></Caption>}
+      {sermonTopics[topic].map(([title,ref,url])=><article key={ref} className="yr-note"><strong>{title}</strong><div className="yr-actions"><FileButton compact variant="primary" onClick={()=>engine.start({id:ref,name:title,detail:'خطب ودروس · '+topic,url,route:'/podcasts',isRecording:true},'live')}>{engine.current?.id===ref&&engine.playing?'يعمل الآن':'تشغيل'}</FileButton><TextLink href={ref}>المصدر · إسلام ويب</TextLink></div></article>)}
+    </section>;
 }
 function PodcastsPage(){
     const engine=useEngine();
@@ -1608,6 +1647,7 @@ function PodcastsPage(){
       <div className="yr-actions" role="group" aria-label="البرامج">{podcastShows.map(x=><FileButton key={x.id} selected={x.id===show.id} onClick={()=>setShow(x.id)}>{x.name}</FileButton>)}</div>
       <div className="yr-podcast-list">{show.episodes.map((ep,i)=><div className="yr-note yr-pod-ep" key={ep.url}><span>{ep.title}</span><FileButton compact variant="primary" onClick={()=>play(ep,i)}>{engine.current?.id==='pod:'+show.id+':'+i&&engine.playing?'يعمل الآن':'تشغيل'}</FileButton></div>)}</div>
       {status&&<p role="status">{status}</p>}
+      <Sermons/>
       <VideoLessons/>
       <details className="yr-details"><summary>مصدر البرنامج</summary><Caption><TextLink href={show.source}>{show.source.includes('islamweb')?'إسلام ويب - صوتيات الشيخ':show.source.includes('anchor')?'بودكاست تلاوات نادرة':show.source.includes('spreaker')?'بودكاست قصص القرآن':'بودكاست السيرة النبوية - طارق السويدان'}</TextLink>. التسجيلات تُشغّل من مصدرها الرسمي ولا تُنسَخ.</Caption></details>
     </section>;
@@ -2050,6 +2090,7 @@ export function App() {
     useEffect(() => { const f = () => { try { setDesk(!!JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-deskmode.v1') || 'false')); } catch { /* keep */ } }; addEventListener('yr-desk-toggled', f); return () => removeEventListener('yr-desk-toggled', f); }, []);
     const alarm = useAlarm();
     const engine = useRadioEngine();
+    const playbackSchedule=usePlayScheduler(engine);
     const path = usePath();
     const onHome = path==='/';
     useEffect(() => {
@@ -2067,6 +2108,7 @@ export function App() {
         <TownCtx.Provider value={{custom: customTowns, setCustom: setCustomTowns, ready: townsSaved.ready, message: townsSaved.message, id: townId, setId: setTownId, directoryTown, setDirectoryTown, choiceReady: townSaved.ready, choiceMessage: townSaved.message}}>
         <AlarmCtx.Provider value={alarm}>
         <RadioCtx.Provider value={engine}>
+        <ScheduleCtx.Provider value={playbackSchedule}>
         <PrayerRuntime engine={engine}>
         <div onPlayCapture={e=>{
             const m=e.target;if(!(m instanceof HTMLMediaElement)||m===engine.audio.current||m===engine.video.current||m.dataset.alertSound==='true')return;
@@ -2107,7 +2149,7 @@ export function App() {
                 <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
                 <Route path="/library" element={<LibraryHome/>} />
                 <Route path="/worship" element={<WorshipHome/>} />
-                <Route path="/duas" element={<PersonalDuas/>}/>
+                <Route path="/duas" element={<DuaLibrary/>}/>
                 <Route path="/zakat" element={<ZakatCalculator/>}/>
                 <Route path="/fasting" element={<WorshipLog/>}/>
                 <Route path="/mosques" element={<NearbyMosques/>}/>
@@ -2129,6 +2171,7 @@ export function App() {
             <Closing>راديو ومصحف وتفسير وأذكار ومواقيت وتقويم وقبلة · نسخة للمتصفح، بلا تنزيل.</Closing>
         </div>
         </PrayerRuntime>
+        </ScheduleCtx.Provider>
         </RadioCtx.Provider>
         </AlarmCtx.Provider>
         </TownCtx.Provider>
@@ -2136,4 +2179,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-            }
+                      }
