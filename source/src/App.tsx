@@ -7,6 +7,7 @@ import {hadiths} from './hadith';
 import {dailyHadiths} from './dailyHadith';
 import {storyEpisodes} from './storyEpisodes';
 import {podcastShows,sermonTopics} from './podcasts';
+import {AdhanArtwork, AdhanOptions, adhanPlaces, adhanSounds, adhanVoices} from './adhan';
 import {countryCodes} from './countryCodes';
 import {mediaCatalog} from './mediaCatalog';
 import {channels as baseChannels, Channel} from './radio';
@@ -999,19 +1000,26 @@ function PrayerStatus({p}: {p: ReturnType<typeof usePrayers>}) {
 }
 type PrayerPrefs={enabled:boolean; play:boolean; pause:boolean; voice:string; lead:number; resume:number};
 const prayerDefaults:PrayerPrefs={enabled:false,play:true,pause:false,voice:'makkah',lead:0,resume:0};
-const PrayerCtx=createContext<{prefs:PrayerPrefs;save:(p:PrayerPrefs)=>void;test:(v:string)=>void;status:string;soundReady:boolean}|null>(null);
+const PrayerCtx=createContext<{prefs:PrayerPrefs;save:(p:PrayerPrefs)=>void;test:(v:string)=>void;status:string;soundReady:boolean;previewing:boolean;stopPreview:()=>void}|null>(null);
 function usePrayerAlert(engine: ReturnType<typeof useRadioEngine>) {
     const p=usePrayers(1000);
     const [prefs,save]=useLocalState('yr-prayer-alerts.v1',prayerDefaults);
     const clip=useRef<HTMLAudioElement|null>(null);
     const [status,setStatus]=useState('');
     const [soundReady,setSoundReady]=useState(false);
+    const [previewing,setPreviewing]=useState(false);
+    const previewToken=useRef(0);
     const [message,setMessage]=useState('');
     const [waiting,setWaiting]=useState(false);
     const armed=useRef(false), timer=useRef<number>(), finish=useRef<(()=>void)|null>(null), resume=useRef<(()=>void)|null>(null);
     const fired=useRef(new Set<string>());
-    function abort(back:boolean){clearTimeout(timer.current);finish.current=null;if(clip.current){clip.current.onended=null;clip.current.onerror=null;clip.current.pause();}setWaiting(false);if(back)resume.current?.();resume.current=null;}
-    function test(v:string){abort(true);const a=clip.current??(clip.current=new Audio());a.onended=null;a.onerror=null;a.src=adhanSounds[v]??adhanSounds.makkah;void a.play().then(()=>{armed.current=true;setSoundReady(true);setStatus('تم تفعيل صوت الأذان لهذه الجلسة.');}).catch(()=>{armed.current=false;setSoundReady(false);setStatus('تعذر تشغيل العينة. جرّب تشغيل الصوت مرة أخرى.');});}
+    function abort(back:boolean){previewToken.current++;setPreviewing(false);clearTimeout(timer.current);finish.current=null;if(clip.current){clip.current.onended=null;clip.current.onerror=null;clip.current.pause();}setWaiting(false);if(back)resume.current?.();resume.current=null;}
+    function test(v:string){
+        abort(true);const id=previewToken.current;const a=clip.current??(clip.current=new Audio());
+        a.onended=()=>{if(previewToken.current===id)setPreviewing(false);};a.onerror=null;
+        a.src=adhanSounds[v]??adhanSounds.makkah;setStatus('جارٍ تحميل الأذان…');setPreviewing(true);
+        void a.play().then(()=>{if(previewToken.current!==id)return;armed.current=true;setSoundReady(true);setStatus('تم تفعيل صوت الأذان لهذه الجلسة.');}).catch(()=>{if(previewToken.current!==id)return;setPreviewing(false);setStatus('تعذر تشغيل العينة. جرّب تسجيلًا آخر.');});
+    }
     useEffect(()=>()=>{clearTimeout(timer.current);clip.current?.pause();},[]);
     useEffect(()=>{
         function check(){
@@ -1046,7 +1054,7 @@ function usePrayerAlert(engine: ReturnType<typeof useRadioEngine>) {
         document.addEventListener('visibilitychange',check);
         return ()=>document.removeEventListener('visibilitychange',check);
     },[p.time,p.data,p.city,p.date,prefs]);
-    return {prefs,save:(v:PrayerPrefs)=>{abort(true);save(v);},test,status,soundReady,message,waiting,close:()=>{abort(true);setMessage('');}};
+    return {prefs,save:(v:PrayerPrefs)=>{abort(true);save(v);},test,status,soundReady,previewing,stopPreview:()=>{abort(true);setStatus(armed.current?'صوت الأذان مفعّل لهذه الجلسة.':'');},message,waiting,close:()=>{abort(true);setMessage('');}};
 }
 function AdhanSettings(){
     const a=useContext(PrayerCtx)!;const panel=useRef<HTMLDialogElement>(null);const [draft,edit]=useState(a.prefs);
@@ -1055,8 +1063,9 @@ function AdhanSettings(){
     <label className="yr-check"><input type="checkbox" checked={draft.enabled} onChange={e=>edit({...draft,enabled:e.target.checked})}/>فعّل تنبيهات الصلاة</label>
     <label className="yr-check"><input type="checkbox" checked={draft.pause} onChange={e=>edit({...draft,pause:e.target.checked})}/>أوقف الراديو وقت الأذان</label>
     <label className="yr-check"><input type="checkbox" checked={draft.play} onChange={e=>edit({...draft,play:e.target.checked})}/>شغّل صوت الأذان</label>
-    <label>صوت الأذان<select value={draft.voice} onChange={e=>edit({...draft,voice:e.target.value})}><option value="makkah">الأذان الأول</option><option value="madinah">الأذان الثاني</option></select></label>
-    <FileButton selected={a.soundReady} onClick={()=>a.test(draft.voice)}>{a.soundReady?'جرّب صوت الأذان مرة أخرى':'جرّب وفعّل الصوت لهذه الجلسة'}</FileButton><span role="status">{a.status}</span>
+    <label>صوت الأذان<select value={draft.voice} onChange={e=>edit({...draft,voice:e.target.value})}><AdhanOptions/></select></label>
+    {(() => {const voice=adhanVoices.find(v=>v.id===draft.voice);return voice&&<Caption><TextLink href={voice.source}>مصدر التسجيل</TextLink></Caption>;})()}
+    <FileButton selected={a.soundReady} onClick={()=>a.test(draft.voice)}>{a.soundReady?'جرّب صوت الأذان مرة أخرى':'جرّب وفعّل الصوت لهذه الجلسة'}</FileButton>{a.previewing&&<FileButton onClick={a.stopPreview}>أوقف تجربة الأذان</FileButton>}<span role="status">{a.status}</span>
     <label>التذكير قبل الصلاة<select value={draft.lead} onChange={e=>edit({...draft,lead:Number(e.target.value)})}><option value="0">بدون</option><option value="5">٥ دقائق</option><option value="10">١٠ دقائق</option><option value="15">١٥ دقيقة</option></select></label>
     <label>استئناف الراديو<select value={draft.resume} onChange={e=>edit({...draft,resume:Number(e.target.value)})}><option value="0">بعد انتهاء الأذان</option><option value="5">بعد ٥ دقائق إضافية</option><option value="-1">استئناف يدوي</option></select></label>
     <Caption>الأذان يتبع توقيت المدينة المختارة. اضغط زر تفعيل الصوت بعد فتح الموقع واتركه ظاهرًا حتى موعد الصلاة. على آيفون يمكنك إضافته للشاشة الرئيسية من قائمة المشاركة في Safari؛ حتى بعد التثبيت، لا تعتمد على تشغيل الأذان مع قفل الشاشة أو عند الخروج من التطبيق. على أندرويد أيضًا، اترك التطبيق ظاهرًا للأذان. قد تستمر التلاوة التي بدأتها مع قفل الشاشة حسب المتصفح والجهاز وإعدادات البطارية.</Caption>
@@ -1327,6 +1336,29 @@ function HijriCalendar() {
     </div>;
 }
 
+function AdhanCollection(){
+    const a=useContext(PrayerCtx)!;
+    const active=adhanVoices.find(v=>v.id===a.prefs.voice);
+    const [pick,setPick]=useState('');
+    const place=adhanPlaces.find(p=>p[0]===(pick||active?.place))??adhanPlaces[0];
+    const tracks=adhanVoices.filter(v=>v.place===place[0]);
+    const [sample,select]=useState('');
+    const voice=tracks.find(v=>v.id===sample)??tracks.find(v=>v.id===active?.id)??tracks[0];
+    return <section className="yr-card yr-adhan-collection" aria-label="تسجيلات الأذان">
+      <h2 className="yr-site-heading">تسجيلات الأذان</h2>
+      <p className="yr-copy">اختيار صوت الأذان لا يغيّر مدينة المواقيت. التسجيل المختار: {active?.name??adhanVoices[0].name}.</p>
+      <div className="yr-adhan-places" role="group" aria-label="أماكن الأذان">{adhanPlaces.map(([id,name,landmark])=><button className="yr-adhan-place" type="button" key={id} aria-pressed={place[0]===id} onClick={()=>{if(a.previewing)a.stopPreview();setPick(id);select('');}}><AdhanArtwork id={id}/><strong>{name}</strong><small>{landmark}</small></button>)}</div>
+      <div className="yr-form yr-adhan-choice"><label>التسجيل<select aria-label="اختر تسجيل الأذان" value={voice.id} onChange={e=>{if(a.previewing)a.stopPreview();select(e.target.value);}}>{tracks.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label></div>
+      {place[0]==='damascus'&&<Caption>الرسم للجامع الأموي. مصدر الصوت يذكر سوريا فقط، ولا يؤكد تسجيله في دمشق.</Caption>}
+      <div className="yr-actions">
+        <FileButton onClick={()=>a.previewing?a.stopPreview():a.test(voice.id)}>{a.previewing?'أوقف الاستماع':'استمع للأذان'}</FileButton>
+        <FileButton variant="primary" selected={a.prefs.voice===voice.id} onClick={()=>a.save({...a.prefs,voice:voice.id})}>{a.prefs.voice===voice.id?'الصوت المختار':'استخدمه وقت الصلاة'}</FileButton>
+      </div>
+      {a.status&&<p className="yr-copy" role="status">{a.status}</p>}
+      <Caption><TextLink href={voice.source}>مصدر التسجيل</TextLink> · الرسوم توضيحية.</Caption>
+    </section>;
+}
+
 function Times() {
     const p = usePrayers(1000);
     return <>
@@ -1340,6 +1372,7 @@ function Times() {
             <Caption>{p.choiceMessage}</Caption>
         </div> : <PrayerStatus p={p} />}
         <Caption>المصدر: <TextLink href="https://aladhan.com/prayer-times-api">AlAdhan</TextLink>. الحساب بأم القرى للسعودية، والهيئة المصرية للمساحة لمصر. في البلدان الأخرى يختار AlAdhan طريقة الحساب. راجع مسجدك للمواقيت المحلية.</Caption>
+        <AdhanCollection/>
         <HijriCalendar />
         <Qibla />
     </>;
@@ -1708,7 +1741,6 @@ function More() {
 /* ---------------- التطبيق ---------------- */
 
 type AlarmEntry = { id: number; at: number; label: string; tone?: string };
-const adhanSounds: Record<string,string> = { makkah: 'https://cdn.aladhan.com/audio/adhans/a1.mp3', madinah: 'https://cdn.aladhan.com/audio/adhans/a2.mp3' };
 function useAlarm() {
     const [alarms,setAlarms] = useLocalState<AlarmEntry[]>('yr-alarms.v1',[]);
     const [armed,setArmed] = useState(false);
@@ -1753,7 +1785,7 @@ const AlarmCtx = createContext<ReturnType<typeof useAlarm>|null>(null);
 function AlarmPage() {
     const a = useContext(AlarmCtx)!; const [time,setTime]=useState('');const [label,setLabel]=useState('');
     const date=new Intl.DateTimeFormat('ar',{weekday:'long',hour:'numeric',minute:'numeric'});
-    return <div className="yr-card"><h2 className="yr-site-heading">المنبه</h2>{a.ring && <div className="yr-alarm-ring" role="alert"><strong>⏰ {a.ring.label}</strong><div className="yr-actions"><FileButton variant="primary" onClick={()=>a.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>a.dismiss(true)}>غفوة ٥ دقائق</FileButton></div></div>}<p className="yr-copy">المنبه يعمل لما تسيب الموقع مفتوح وقدامك. لو قفلت Safari أو قفلت الشاشة استخدم منبه الآيفون بدلًا منه.</p><div className="yr-form"><label>الوقت بتوقيت جهازك<input aria-label="وقت المنبه" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>اسم المنبه<input aria-label="اسم المنبه" maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} placeholder="مثلاً: صلاة الفجر"/></label><label>صوت المنبه<select value={a.tone} onChange={e=>a.setTone(e.target.value)}><option value="beep">نغمة المنبه</option><option value="makkah">الأذان الأول</option><option value="madinah">الأذان الثاني</option></select></label><div className="yr-actions"><FileButton variant="primary" onClick={()=>a.add(time,label)}>احفظ المنبه</FileButton><FileButton selected={a.armed} onClick={a.enable}>اختبر وفعّل صوت المنبه</FileButton></div></div>{a.status&&<p role="status">{a.status}</p>}{a.alarms.map(x=><div className="yr-note" key={x.id}>{date.format(new Date(x.at))} · {x.label} <FileButton compact onClick={()=>a.remove(x.id)}>حذف</FileButton></div>)}</div>;
+    return <div className="yr-card"><h2 className="yr-site-heading">المنبه</h2>{a.ring && <div className="yr-alarm-ring" role="alert"><strong>⏰ {a.ring.label}</strong><div className="yr-actions"><FileButton variant="primary" onClick={()=>a.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>a.dismiss(true)}>غفوة ٥ دقائق</FileButton></div></div>}<p className="yr-copy">المنبه يعمل لما تسيب الموقع مفتوح وقدامك. لو قفلت Safari أو قفلت الشاشة استخدم منبه الآيفون بدلًا منه.</p><div className="yr-form"><label>الوقت بتوقيت جهازك<input aria-label="وقت المنبه" type="time" value={time} onChange={e=>setTime(e.target.value)}/></label><label>اسم المنبه<input aria-label="اسم المنبه" maxLength={100} value={label} onChange={e=>setLabel(e.target.value)} placeholder="مثلاً: صلاة الفجر"/></label><label>صوت المنبه<select value={a.tone} onChange={e=>a.setTone(e.target.value)}><option value="beep">نغمة المنبه</option><AdhanOptions/></select></label><div className="yr-actions"><FileButton variant="primary" onClick={()=>a.add(time,label)}>احفظ المنبه</FileButton><FileButton selected={a.armed} onClick={a.enable}>اختبر وفعّل صوت المنبه</FileButton></div></div>{a.status&&<p role="status">{a.status}</p>}{a.alarms.map(x=><div className="yr-note" key={x.id}>{date.format(new Date(x.at))} · {x.label} <FileButton compact onClick={()=>a.remove(x.id)}>حذف</FileButton></div>)}</div>;
 }
 const lessons = [
     {name:'فضل الصلاة وكفر تاركها',src:'https://d1.islamhouse.com/data/ar/ih_sounds/single_02/ar_Fadl_Salat_Kofr_Tarkeha.mp3', link:'https://l.islamhouse.com/ar/audios/2827450/'},
@@ -2006,7 +2038,8 @@ function LayoutTop() {
 }
 function PrayerRuntime({engine,children}:React.PropsWithChildren<{engine:ReturnType<typeof useRadioEngine>}>) {
     const a=usePrayerAlert(engine);
-    return <PrayerCtx.Provider value={a}>{children}{a.message&&<div className="yr-adhan-notification" role="status"><span>{a.message}</span><FileButton compact onClick={a.close}>{a.waiting?'إيقاف الأذان':'إخفاء'}</FileButton></div>}</PrayerCtx.Provider>;
+    const noticePlace=adhanVoices.find(v=>v.id===a.prefs.voice)?.place;
+    return <PrayerCtx.Provider value={a}>{children}{a.message&&<div className="yr-adhan-notification" role="status">{a.waiting&&noticePlace&&noticePlace!=='other'&&<AdhanArtwork id={noticePlace}/>}<span>{a.message}</span><FileButton compact onClick={a.close}>{a.waiting?'إيقاف الأذان':'إخفاء'}</FileButton></div>}</PrayerCtx.Provider>;
 }
 type IslandPrefs={side:'left'|'center'|'right';edge:'top'|'bottom';meter:boolean;controls:boolean;name:boolean;dua:boolean};
 const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:true,name:true,dua:true};
@@ -2181,4 +2214,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-            }
+                     }
