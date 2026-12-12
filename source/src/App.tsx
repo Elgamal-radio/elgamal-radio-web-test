@@ -294,6 +294,7 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
                 <FileButton variant="secondary" compact selected={onlyFavorites} onClick={() => setOnlyFavorites(true)}>المفضلة ({format(favorites.length)})</FileButton>
             </div>
         </div>
+        {!broadcastsOnly&&<PlayScheduler/>}
         {family==='dir'&&!broadcastsOnly&&<StationDirectory onPlay={ch=>engine.start(ch,'live')} onPin={pinFromDirectory}/>}
         {!broadcastsOnly&&<div className="yr-actions" role="group" aria-label="أقسام المحطات">{[['all','كل المحطات'],['live','البث المباشر'],['reciters','القراء'],['custom','محطاتي المضافة'],['dir','🌍 الدليل المباشر']].map(([id,label])=><FileButton key={id} compact selected={family===id} onClick={()=>setFamily(id)}>{label}{id!=='dir'&&' ('+format(channels.filter(c=>id==='all'||familyOf(c)===id).length)+')'}</FileButton>)}</div>}
         {visibleChannels.length === 0 && <Caption>{onlyFavorites && !query ? 'اضغط النجمة بجانب أي قناة لإضافتها للمفضلة.' : 'لا توجد قناة تطابق البحث.'}</Caption>}
@@ -1136,7 +1137,7 @@ function Home() {
         <Link className="yr-ramadan-banner" to="/ramadan">🌙 قسم رمضان · الصيام والإفطار والتراويح والورد اليومي</Link>
         <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
         <TodayNote day={localDay}/>
-        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?hadith','notes','حديث اليوم'],['/tawashih','headphones','الإنشاد والتواشيح'],['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/fasting','moon','الصيام'],['/duas','notes','أدعيتي'],['/zakat','star','الزكاة'],['/mosques','mosque','المساجد'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
+        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?hadith','notes','حديث اليوم'],['/tawashih','headphones','الإنشاد والتواشيح'],['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/fasting','moon','الصيام'],['/duas','notes','أدعيتي'],['/zakat','star','الزكاة'],['/mosques','mosque','المساجد'],['/kids','home','الأطفال'],['/seniors','book','كبار السن'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
     </div>;
 }
 
@@ -1174,6 +1175,11 @@ const bgChoices: [string, string, string][] = [
     ['green','زمرد ليلي','linear-gradient(160deg,#03140d,#0e4a35)'],
 ];
 const lightPalettes = ['waraq','noor'];
+function FontScaleControl(){
+    const [scale,setScale0,saved]=useLocalState<string>('yr-fontscale.v1','normal');
+    const setScale=(v:string)=>{setScale0(v);dispatchEvent(new Event('yr-fontscale-changed'));};
+    return <section className="yr-card" aria-label="حجم الخط"><h2 className="yr-site-heading">حجم الخط</h2><div className="yr-actions">{([['normal','عادي'],['big','كبير'],['huge','كبير جدًا']] as const).map(([k,n])=><FileButton key={k} selected={scale===k} onClick={()=>setScale(k)}>{n}</FileButton>)}</div><Caption>{saved.message} قسم كبار السن فيه تكبير مخصص للمصحف.</Caption></section>;
+}
 function ThemeStudio() {
     const { theme, setTheme, ready } = useContext(ThemeCtx);
     const [msg, setMsg] = useState('');
@@ -1204,6 +1210,7 @@ function ThemeStudio() {
     }
     const bars = Array.from({ length: 24 }, (_, i) => i);
     return <section aria-label="استوديو الثيمات">
+        <FontScaleControl/>
         <h2 className="yr-site-heading">🎨 استوديو الثيمات</h2>
         <p className="yr-copy">اختار ثيمًا جاهزًا، وبدّل الخلفية والتعتيم والزجاج وشكل الموجة. كل اختيار يُحفظ على جهازك.</p>
         <div className="yr-studio-preview" aria-label="معاينة حية">
@@ -1455,6 +1462,110 @@ const onDemandBooks:{group:'translation'|'study';name:string;make:()=>Picker}[]=
    const load=()=>items??=fetch('https://api.mp3quran.net/v4/tafsirs/1/items').then(r=>r.ok?r.json():null).then(j=>j?.data??null).catch(()=>null);
    return {title:'الخلاصة من تفسير الطبري',urlFor:async n=>{const j=await load();return j?.find(x=>x.surah===n&&x.position===1)?.url??null;}};}},
 ];
+function Seniors(){
+    const engine=useEngine();
+    const [sura,setSura]=useState(1);
+    const [zoom,setZoom]=useLocalState<number>('yr-seniors-zoom.v1',1.6);
+    const verses=surahs[sura-1][2];
+    function play(){engine.start({id:'seniors:'+sura,name:'المصحف · سورة '+surahs[sura-1][1],detail:'قسم كبار السن',url:reciterUrl('mahmoud-husary/r2',sura),route:'/seniors',isRecording:true},'live');}
+    return <section aria-label="قسم كبار السن" className="yr-seniors">
+        <h2 className="yr-site-heading">قسم كبار السن</h2>
+        <p className="yr-copy">نص كبير وواضح وأزرار بسيطة. كبّر الخط أو صغّره كما يناسبك.</p>
+        <div className="yr-actions" role="group" aria-label="حجم الخط"><FileButton onClick={()=>setZoom(Math.min(3,+(zoom+.2).toFixed(1)))} aria-label="تكبير الخط">أ+ تكبير</FileButton><bdi className="yr-zoom-value">{Math.round(zoom*100)}٪</bdi><FileButton onClick={()=>setZoom(Math.max(1,+(zoom-.2).toFixed(1)))} aria-label="تصغير الخط">أ− تصغير</FileButton></div>
+        <label className="yr-story-label">اختر السورة<select value={sura} onChange={e=>setSura(Number(e.target.value))}>{surahs.map(([n,nm])=><option key={n} value={n}>{format(n)} · {nm}</option>)}</select></label>
+        <FileButton variant="primary" onClick={play}>🔊 استمع للسورة بصوت الحصري</FileButton>
+        <div className="yr-mushaf-script yr-senior-script" style={{fontSize:20*zoom/16+'rem'}}>{verses.map((v,i)=><span key={i}>{v} <span className="yr-mushaf-number" aria-label={'آية '+format(i+1)}>{format(i+1)}</span> </span>)}</div>
+        <Caption>التلاوة من تسجيل الشيخ محمود خليل الحصري.</Caption>
+    </section>;
+}
+function KidsMushaf(){
+    const engine=useEngine();
+    const order=[...surahs].reverse();
+    const [sura,setSura]=useState(114);
+    const [repeat,setRepeat]=useState(3);
+    const [aya,setAya]=useState(0);
+    const [run,setRun]=useState(0);
+    const [msg,setMsg]=useState('');
+    const audio=useRef<HTMLAudioElement|null>(null);
+    const token=useRef(0);
+    const verses=surahs[sura-1][2];
+    function stopAll(){token.current++;audio.current?.pause();setAya(0);setRun(0);}
+    async function playFrom(startAya:number){
+        const id=++token.current;setMsg('');audio.current?.pause();
+        for(const other of document.querySelectorAll<HTMLMediaElement>('.yr-app audio,.yr-app video'))if(other!==audio.current&&!other.paused)other.pause();
+        for(let a=startAya;a<=verses.length;a++){
+            if(id!==token.current)return;
+            const pos=verseTable.findIndex(v=>v.sura===sura&&v.aya===a);if(pos<0)continue;
+            const url=`https://everyayah.com/data/Minshawy_Teacher_128kbps/${String(sura).padStart(3,'0')}${String(a).padStart(3,'0')}.mp3`;
+            for(let r=0;r<repeat;r++){
+                if(id!==token.current)return;
+                setAya(a);setRun(r+1);
+                const el=audio.current??(audio.current=new Audio());el.src=url;
+                const done=await new Promise<boolean>(res=>{el.onended=()=>res(true);el.onerror=()=>res(false);void el.play().catch(()=>res(false));});
+                if(id!==token.current)return;
+                if(!done){setMsg('تعذر تشغيل الآية الآن. حاول مرة أخرى.');setAya(0);setRun(0);return;}
+            }
+        }
+        if(id===token.current){setAya(0);setRun(0);setMsg('ما شاء الله، أتممت السورة ✓');}
+    }
+    useEffect(()=>()=>{token.current++;audio.current?.pause();},[]);
+    return <section aria-label="مصحف الأطفال" className="yr-kids">
+        <h2 className="yr-site-heading">🧒 مصحف الأطفال</h2>
+        <p className="yr-copy">استمع للتلاوة بطريقة المعلم (الشيخ المنشاوي) وكرر كل آية حتى تحفظها. نبدأ بقصار السور.</p>
+        <label className="yr-story-label">اختر السورة<select value={sura} onChange={e=>{stopAll();setSura(Number(e.target.value));}}>{order.map(([n,nm])=><option key={n} value={n}>{format(n)} · {nm} · {format(surahs[n-1][2].length)} آيات</option>)}</select></label>
+        <div className="yr-actions" role="group" aria-label="عدد تكرار كل آية">{[1,3,5,10].map(n=><FileButton key={n} selected={repeat===n} onClick={()=>setRepeat(n)}>كرر {format(n)}×</FileButton>)}</div>
+        <div className="yr-actions"><FileButton variant="primary" onClick={()=>playFrom(1)}>▶ ابدأ من أول السورة</FileButton>{aya>0&&<FileButton onClick={stopAll}>⏹ إيقاف</FileButton>}</div>
+        {aya>0&&<p role="status" className="yr-copy">الآية {format(aya)} · التكرار {format(run)} من {format(repeat)}</p>}{msg&&<p role="status" className="yr-copy">{msg}</p>}
+        <div className="yr-mushaf-script yr-kids-script">{verses.map((v,i)=><button type="button" key={i} className="yr-kids-aya" data-current={aya===i+1||undefined} onClick={()=>playFrom(i+1)}>{v} <span className="yr-mushaf-number">{format(i+1)}</span></button>)}</div>
+        <Caption>اضغط أي آية للبدء منها. التلاوة بصوت الشيخ محمد صديق المنشاوي بطريقة المعلم من everyayah.com.</Caption>
+    </section>;
+}
+function Kids(){return <div className="yr-card"><h2 className="yr-site-heading">🧒 قسم الأطفال</h2><div className="yr-ref-grid">
+    <Link className="yr-ref-tile" to="/kids-mushaf"><span aria-hidden="true">📖</span><strong>مصحف الأطفال</strong><p>تلاوة بطريقة المعلم وتكرار الآيات للتحفيظ</p></Link>
+    <Link className="yr-ref-tile" to="/stories"><span aria-hidden="true">🌙</span><strong>قصص الأنبياء</strong><p>قصص صوتية هادئة داخل التطبيق</p></Link>
+    <Link className="yr-ref-tile" to="/daily?tasbih"><span aria-hidden="true">📿</span><strong>السبحة</strong><p>عدّاد التسبيح الكبير</p></Link>
+    <Link className="yr-ref-tile" to="/tawashih"><span aria-hidden="true">🎵</span><strong>إنشاد وتواشيح</strong><p>تواشيح دينية من غير أغاني</p></Link>
+</div></div>;}
+type PlaySchedule={id:string;channel:Channel;startAt:number;stopAt:number;label:string};
+function PlayScheduler(){
+    const engine=useEngine();
+    const [custom]=useLocalState<Channel[]>('yr-channels.v1',[]);
+    const [schedules,setSchedules]=useLocalState<PlaySchedule[]>('yr-play-schedule.v1',[]);
+    const [status,setStatus]=useState('');
+    const [chId,setChId]=useState('');const [startTime,setStartTime]=useState('');const [stopMins,setStopMins]=useState('30');
+    const all=[...baseChannels,...custom];
+    const fmtT=(t:number)=>new Intl.DateTimeFormat('ar',{weekday:'long',hour:'numeric',minute:'numeric'}).format(new Date(t));
+    useEffect(()=>{
+        function tick(){
+            if(document.hidden)return;const now=Date.now();let changed=false;
+            for(const sc of schedules){
+                if(sc.startAt<=now&&now<sc.stopAt&&engine.current?.id!==sc.channel.id&&!engine.playing){engine.start(sc.channel,sc.channel.audioUrl?'audio-only':'live');setStatus('بدأ التشغيل المجدول: '+sc.channel.name);changed=true;}
+                if(sc.stopAt<=now){if(engine.current?.id===sc.channel.id)engine.stopFully();setSchedules(schedules.filter(x=>x.id!==sc.id));changed=true;}
+            }
+            if(changed)setSchedules(prev=>prev.filter(x=>x.stopAt>Date.now()));
+        }
+        const t=window.setInterval(tick,10000);tick();document.addEventListener('visibilitychange',tick);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',tick);};
+    },[schedules,engine.current?.id,engine.playing]);
+    function add(){
+        const ch=all.find(x=>x.id===chId);const mins=Number(stopMins);
+        if(!ch){setStatus('اختر الإذاعة أو القارئ.');return;}
+        if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)){setStatus('حدد وقت بدء التشغيل.');return;}
+        if(!Number.isFinite(mins)||mins<1||mins>720){setStatus('حدد مدة الإيقاف بين دقيقة و١٢ ساعة.');return;}
+        const [h,m]=startTime.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);if(d.getTime()<=Date.now())d.setDate(d.getDate()+1);
+        setSchedules([...schedules,{id:Date.now().toString(36),channel:ch,startAt:d.getTime(),stopAt:d.getTime()+mins*60000,label:ch.name}]);
+        setStatus('تم ضبط المؤقت. يعمل والموقع مفتوح أمامك.');
+    }
+    return <section className="yr-card" aria-label="مؤقت التشغيل"><h2 className="yr-site-heading">⏱ مؤقت التشغيل</h2>
+        <p className="yr-copy">حدد القناة ووقت البدء ومدة التشغيل، فيشتغل تلقائيًا ويقفل في وقته. يعمل والموقع مفتوح أمامك، مثل تنبيه الأذان.</p>
+        <div className="yr-form">
+        <label>القناة<select value={chId} onChange={e=>setChId(e.target.value)} aria-label="اختر القناة"><option value="">اختر…</option>{all.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label>يبدأ الساعة<input type="time" value={startTime} onChange={e=>setStartTime(e.target.value)} aria-label="وقت البدء"/></label>
+        <label>يتوقف بعد (دقيقة)<input type="number" min={1} max={720} value={stopMins} onChange={e=>setStopMins(e.target.value)} aria-label="مدة التشغيل بالدقائق"/></label>
+        <div className="yr-actions"><FileButton variant="primary" onClick={add}>اضبط المؤقت</FileButton></div></div>
+        {status&&<p role="status" className="yr-copy">{status}</p>}
+        {schedules.map(sc=><div className="yr-note" key={sc.id}>{sc.label} · يبدأ {fmtT(sc.startAt)} · يتوقف {fmtT(sc.stopAt)} <FileButton compact onClick={()=>setSchedules(schedules.filter(x=>x.id!==sc.id))}>حذف</FileButton></div>)}
+    </section>;
+}
 function AudioLibrary(){
     const engine=useEngine();const [group,setGroup]=useState<typeof mediaSections[number][0]>('translation');const [favoriteOnly,setFavoriteOnly]=useState(false);
     const [fav,setFav]=useLocalState<number[]>('yr-fav-library.v1',[]);const rows=mediaCatalog.filter(([g,,,id])=>g===group&&(!favoriteOnly||fav.includes(id)));const glyph=mediaSections.find(([id])=>id===group)?.[2]??'radio';
@@ -1614,7 +1725,7 @@ function Library({section}: {section:'books'|'tawashih'|'lessons'}) {
         </section>;
 }
 const bottomTabs=[['/','home','الرئيسية'],['/quran','book','المصحف'],['/radio','radio','الراديو'],['/reciters','headphones','القراء'],['/worship','mosque','العبادة'],['/library','library','المكتبة']] as const;
-const menuTabs = [['/','🏠','الرئيسية'],['/quran','📖','المصحف'],['/radio','📻','الراديو'],['/daily','📿','اليومية'],['/notebook','📝','المفكرة'],['/library','🕌','العبادة والمكتبة'],['/ramadan','🌙','رمضان'],['/themes','🎨','الثيمات'],['/times','🕌','المواقيت'],['/stories','📚','القصص'],['/more','♫','المزيد'],['/alarm','⏰','المنبه'],['/fm','📺','قنوات البث المباشر'],['/books','📚','الكتب والأدعية'],['/tawashih','🎤','التواشيح'],['/lessons','🎧','الخطب والدروس']];
+const menuTabs = [['/quran','📖','المصحف'],['/radio','📻','الراديو والقراء'],['/times','🕌','المواقيت والأذان'],['/daily','📿','اليومية والأذكار'],['/worship','🕋','العبادة'],['/library','🎧','المكتبة الصوتية'],['/kids-mushaf','🧒','مصحف الأطفال'],['/seniors','👓','قسم كبار السن'],['/ramadan','🌙','رمضان'],['/qibla','🧭','القبلة'],['/stories','📚','قصص الأنبياء'],['/tawashih','🎤','التواشيح'],['/fasting','🌙','الصيام والقضاء'],['/duas','🤲','أدعيتي'],['/zakat','💰','الزكاة'],['/mosques','🕌','المساجد'],['/notebook','📝','المفكرة'],['/alarm','⏰','المنبه'],['/fm','📺','البث المرئي'],['/themes','🎨','الثيمات وحجم الخط']];
 function CleanCard({onMsg}: {onMsg: (m: string) => void}) {
     const [confirm, setConfirm] = useState('');
     const groups: [string, string, string[]][] = [
@@ -1691,7 +1802,10 @@ function SideMenu({close}: {close: () => void}) {
         {item('/radio', '📻', 'الراديو والبث المباشر', format(baseChannels.length + custom.length))}
         {item('/quran', '📖', 'القرآن والتلاوة', '١١٤ سورة')}
         {item('/search', '🔍', 'البحث في القرآن والحديث')}
-        {item('/library', '🕌', 'الإسلاميات والقصص', format(storyEpisodes.length))}
+        {item('/times', '🕌', 'المواقيت والأذان')}
+        {item('/kids-mushaf', '🧒', 'مصحف الأطفال')}
+        {item('/seniors', '👓', 'قسم كبار السن')}
+        {item('/library', '🎧', 'الإسلاميات والقصص', format(storyEpisodes.length))}
         {item('/ramadan', '🌙', 'قسم رمضان')}
         {item('/more', '🎧', 'المنوعات والبودكاست')}
         <p className="yr-side-group">⭐ مفضلتي وقوائمي</p>
@@ -1898,6 +2012,9 @@ function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:str
 export function App() {
     const duas=usePersonalDuas();
     const [theme, setTheme, themeSaved] = useLocalState<Theme>('yr-theme.v1', { mode: 'dark', accent: 'emerald' });
+    const [fontScale0] = useLocalState<string>('yr-fontscale.v1','normal');
+    const [fontScale,setFontScale]=useState(fontScale0);
+    useEffect(()=>{const f=()=>{try{setFontScale(JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-fontscale.v1')||'"normal"'));}catch{setFontScale('normal');}};addEventListener('yr-fontscale-changed',f);return()=>removeEventListener('yr-fontscale-changed',f);},[]);
     const [desk, setDesk] = useLocalState<boolean>('yr-deskmode.v1', false);
     const [edit, setEdit] = useState(false);
     useEffect(() => { const f = () => { try { setDesk(!!JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-deskmode.v1') || 'false')); } catch { /* keep */ } }; addEventListener('yr-desk-toggled', f); return () => removeEventListener('yr-desk-toggled', f); }, []);
@@ -1925,7 +2042,7 @@ export function App() {
             const m=e.target;if(!(m instanceof HTMLMediaElement)||m===engine.audio.current||m===engine.video.current||m.dataset.alertSound==='true')return;
             if(engine.playing||engine.status==='loading'||engine.status==='reconnecting')engine.stop();
             for(const other of e.currentTarget.querySelectorAll<HTMLMediaElement>('audio,video'))if(other!==m&&!other.paused&&other.dataset.alertSound!=='true')other.pause();
-        }} className={desk ? 'yr-app yr-desk' : 'yr-app'} data-theme={theme.mode} data-accent={theme.accent} data-palette={theme.palette ?? 'elgamal'} data-glass={(theme.glass ?? 0) > 0 ? 'on' : undefined} style={{
+        }} className={desk ? 'yr-app yr-desk' : 'yr-app'} data-theme={theme.mode} data-accent={theme.accent} data-palette={theme.palette ?? 'elgamal'} data-fontscale={fontScale==='normal'?undefined:fontScale} data-glass={(theme.glass ?? 0) > 0 ? 'on' : undefined} style={{
             ...(theme.bg === 'custom' && theme.bgImage ? { backgroundImage: `url(${theme.bgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } :
                theme.bg && theme.bg !== 'theme' ? { backgroundImage: (bgChoices.find(b => b[0] === theme.bg) ?? bgChoices[0])[2] } : {}),
             ['--yr-dim' as string]: theme.dim ?? 0, ['--yr-glass' as string]: (theme.glass ?? 0) + 'px'}}>
@@ -1966,6 +2083,9 @@ export function App() {
                 <Route path="/mosques" element={<NearbyMosques/>}/>
                 <Route path="/reciters" element={<Recitations/>} />
                 <Route path="/audio-library" element={<AudioLibrary/>} />
+                <Route path="/seniors" element={<Seniors/>} />
+                <Route path="/kids" element={<Kids/>} />
+                <Route path="/kids-mushaf" element={<KidsMushaf/>} />
                 <Route path="/ramadan" element={<Ramadan/>} />
                 <Route path="/themes" element={<ThemeStudio/>} />
                 <Route path="/books" element={<Library section="books"/>} />
