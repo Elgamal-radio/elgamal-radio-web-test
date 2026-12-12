@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests"><meta name="robots" content="noindex"><title>الجمل راديو</title><meta name="theme-color" content="#062a2a"><link rel="manifest" href="./manifest.webmanifest"><style id="yr-launch-css">#yr-launch{position:fixed;inset:0;display:grid;place-items:center;text-align:center;background:var(--launch-bg,#062a2a);color:var(--launch-ink,#f5c518);font-family:system-ui,Tahoma,sans-serif;z-index:1500;transition:opacity .22s ease;isolation:isolate;padding:20px}#yr-launch.done{opacity:0;pointer-events:none}#yr-launch h1{font-size:clamp(2.2rem,9vw,4.2rem);margin:.1em 0 .22em}#yr-launch .yr-launch-en{font-weight:750;letter-spacing:.18em;margin:0}#yr-launch .yr-launch-logo{width:74px;height:74px;display:block;margin:0 auto 16px}#yr-launch-status{font-size:.95rem;margin-top:1.35rem;min-height:1.6em;opacity:.88}@media(prefers-reduced-motion:reduce){#yr-launch{transition:none}}</style>
+<script id="yr-launch-theme">(function(){try{var t=JSON.parse(localStorage.getItem('elgamal-radio.v1.yr-theme.v1')||'{}')||{},p=t.palette,mode=t.mode,h=new Date().getHours();if(t.auto)mode=h>=6&&h<18?'light':'dark';var light=mode==='light';var c={"haram":["#0c0b09","#f5c518"],"nabawi":["#06231c","#34d399"],"ramadan":["#170f05","#fbbf24"],"cairo":["#1d1408","#e8a33d"],"nile":["#1a0e04","#f97316"],"azhar":["#1c1b17","#e7d9ae"],"sahara":["#1c1206","#eab308"],"gulf":["#031820","#22d3ee"],"sham":["#200e16","#f472b6"],"andalus":["#081422","#60a5fa"],"othmani":["#061620","#38bdf8"],"mogul":["#0c1a13","#a7f3d0"],"fajr":["#0a1a2c","#7dd3fc"],"oled":["#000","#10b981"],"waraq":["#f3ecd9","#8a6d3b"],"noor":["#eef3f9","#0284c7"]};var a=light?((p==='waraq'||p==='noor')&&c[p]||['#eef3f9',t.accent==='blue'?'#0284c7':t.accent==='gold'?'#d97706':'#059669']):((p!=='waraq'&&p!=='noor'&&c[p])||['#062a2a',t.accent==='blue'?'#38bdf8':t.accent==='gold'?'#f59e0b':'#f5c518']); document.documentElement.style.setProperty('--launch-bg',a[0]);document.documentElement.style.setProperty('--launch-ink',a[1]);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',a[0]);}catch(e){}})()</script></head>
+<body><div id="yr-launch" aria-label="الجمل راديو"><div><svg aria-hidden="true" class="yr-launch-logo" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="2" width="60" height="60" rx="15" opacity=".75"/><path d="M9 45 L12 31 C13 27 15 25 18 23 L23 21 C24 15 29 12 33 19 C35 23 38 23 41 21 L47 17 C48 15 51 15 52 17 L54 21 L51 25 L46 27 L47 34 L45 45 L41 45 L41 37 L34 39 L33 45 L28 45 L29 39 L20 41 L19 45 L15 45 L15 40 Z" stroke-linejoin="round" stroke-linecap="round"/><path d="M18 23 L22 12 L25 10" stroke-linecap="round"/><circle cx="50" cy="18.5" r=".9" fill="currentColor" stroke="none"/><path d="M9 45 H55" opacity=".55"/></svg><h1>الجمل راديو</h1><p class="yr-launch-en" lang="en" dir="ltr">ELGAMAL RADIO</p><p id="yr-launch-status" role="status">جارٍ فتح التطبيق…</p></div></div>
+<script>
+(async function () {
+  try {
+    const parts = await Promise.all([1, 2, 3, 4, 5, 6].map(async n => {
+      const r = await fetch(`v34-${n}.txt`);
+      if (!r.ok) throw new Error('part ' + n);
+      return r.text();
+    }));
+    const data = Uint8Array.from(atob(parts.join('').replace(/\s/g,'')), c => c.charCodeAt(0));
+    const html = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    document.open(); document.write(html); document.close();
+  } catch (_) {
+    document.getElementById('yr-launch-status').textContent = 'تعذر فتح الجمل راديو. حدّث Safari وجرب مرة أخرى.';
+  }
+})();
+</script>
+</body></html>
