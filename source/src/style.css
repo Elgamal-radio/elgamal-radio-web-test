@@ -477,3 +477,4 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-kids-aya[data-current]{border-color:var(--yr-accent);background:var(--yr-accent-soft)}
 .yr-app[data-fontscale=big]{zoom:1.18}.yr-app[data-fontscale=huge]{zoom:1.36}
 .yr-podcast-list{display:grid;gap:8px}.yr-pod-ep{display:flex;justify-content:space-between;align-items:center;gap:10px}.yr-pod-ep span{line-height:1.7}
+.yr-pod-ep .file-button{flex-shrink:0;white-space:nowrap}
