@@ -6,7 +6,7 @@
 (async function () {
   try {
     const parts = await Promise.all([1, 2, 3, 4].map(async n => {
-      const r = await fetch(`v9-${n}.txt`);
+      const r = await fetch(`v10-${n}.txt`);
       if (!r.ok) throw new Error('part ' + n);
       return r.text();
     }));
