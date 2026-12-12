@@ -16,12 +16,21 @@ export function TextLink({children, href}: OutLink) {return <a className="yr-sit
 const getPath = () => window.location.hash.slice(1).split('?')[0] || '/';
 export function usePath() {
     const [path, setPath] = useState(getPath);
-    useEffect(() => { const sync = () => setPath(getPath()); addEventListener('hashchange',sync); return () => removeEventListener('hashchange',sync); }, []);
+    useEffect(() => { const sync = () => setPath(getPath()); addEventListener('hashchange',sync);addEventListener('popstate',sync);return ()=>{removeEventListener('hashchange',sync);removeEventListener('popstate',sync);}; }, []);
     return path;
 }
 type InLink = Box & {to: string; end?: boolean; className?: string};
 export function Link({children,to,end: _end,...props}: InLink) { return <a href={'#'+to} {...props}>{children}</a>; }
-export function NavLink({to,...props}: InLink) { return <a href={'#'+to} aria-current={usePath() === to ? 'page' : undefined} className={props.className}>{props.children}</a>; }
+export function NavLink({to,...props}: InLink) {
+    const path=usePath();
+    return <a href={'#'+to} aria-current={path===to?'page':undefined} className={props.className} onClick={e=>{
+        if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+        e.preventDefault();
+        if(location.hash==='#'+to)return;
+        const next=new URL(location.href);next.hash=to;
+        try{history.pushState(null,'',next);window.dispatchEvent(new Event('hashchange'));}catch{location.hash=to;}
+    }}>{props.children}</a>;
+}
 type RouteProps = {path: string; element: React.ReactNode};
 export function Route({element}: RouteProps) { return element; }
 export function Routes({children}: Box) {
