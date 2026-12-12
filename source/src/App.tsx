@@ -11,6 +11,7 @@ import {mediaCatalog} from './mediaCatalog';
 import {channels as baseChannels, Channel} from './radio';
 import {dhikrCategories as adhkar} from './worshipDhikr';
 import {PersonalDuas,WorshipLog,ZakatCalculator,MosqueMap,usePersonalDuas,DuaPrefsContext} from './worshipTools';
+import {StationDirectory} from './radioDirectory';
 import {compassHeading, CompassEvent, kaba, norm, qibla} from './compass';
 import banner from './photos/cover.jpg';
 
@@ -180,6 +181,11 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
         if (activeBundle === id) setActiveBundle(null);
         setBundleDel(null);
     }
+    function pinFromDirectory(ch: Channel) {
+        if (channels.some(x => x.url === ch.url)) return 'القناة موجودة بالفعل في محطاتي.';
+        if (custom.length >= 30) return 'وصلت للحد الأقصى لمحطاتك. احذف قناة أولًا.';
+        setCustom([...custom, ch]); return 'ثبّتناها في محطاتي ✓';
+    }
     const [car, setCar, carSaved] = useLocalState<boolean>('yr-carmode.v1', false);
     const [form, setForm] = useState({ name: '', url: '', detail: '' });
     const [formErr, setFormErr] = useState('');
@@ -290,7 +296,8 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
                 <FileButton variant="secondary" compact selected={onlyFavorites} onClick={() => setOnlyFavorites(true)}>المفضلة ({format(favorites.length)})</FileButton>
             </div>
         </div>
-        {!broadcastsOnly&&<div className="yr-actions" role="group" aria-label="أقسام المحطات">{[['all','كل المحطات'],['live','البث المباشر'],['reciters','القراء'],['custom','محطاتي المضافة']].map(([id,label])=><FileButton key={id} compact selected={family===id} onClick={()=>setFamily(id)}>{label} ({format(channels.filter(c=>id==='all'||familyOf(c)===id).length)})</FileButton>)}</div>}
+        {family==='dir'&&!broadcastsOnly&&<StationDirectory onPlay={ch=>engine.start(ch,'live')} onPin={pinFromDirectory}/>}
+        {!broadcastsOnly&&<div className="yr-actions" role="group" aria-label="أقسام المحطات">{[['all','كل المحطات'],['live','البث المباشر'],['reciters','القراء'],['custom','محطاتي المضافة'],['dir','🌍 الدليل المباشر']].map(([id,label])=><FileButton key={id} compact selected={family===id} onClick={()=>setFamily(id)}>{label}{id!=='dir'&&' ('+format(channels.filter(c=>id==='all'||familyOf(c)===id).length)+')'}</FileButton>)}</div>}
         {visibleChannels.length === 0 && <Caption>{onlyFavorites && !query ? 'اضغط النجمة بجانب أي قناة لإضافتها للمفضلة.' : 'لا توجد قناة تطابق البحث.'}</Caption>}
         <div className="yr-actions" role="group" aria-label="باقات المحطات">
             {bundles.map(b => <FileButton key={b.id} variant="secondary" compact selected={activeBundle === b.id} onClick={() => setActiveBundle(activeBundle === b.id ? null : b.id)}>{b.name} ({format(b.ids.length)})</FileButton>)}
@@ -305,7 +312,7 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
             {bundleMsg && <p role="status" className="yr-muted">{bundleMsg}</p>}
         </div>}
         <div className={car ? 'yr-channels yr-car' : 'yr-channels'} role="group" aria-label="قنوات الراديو">
-            {visibleChannels.map(ch => <div key={ch.id}>
+            {family!=='dir'&&visibleChannels.map(ch => <div key={ch.id}>
                 <div className="yr-channel-row">
                     <button type="button" className="yr-channel" data-station={ch.id} data-family={familyOf(ch)} aria-pressed={current?.id === ch.id && playing && source !== 'recording'} onClick={() => pick(ch)}>
                         <span className="yr-channel-name">{ch.name}</span>
@@ -727,7 +734,7 @@ function FaithChecklist() {
     const [legacy]=useLocalState<{day:string;list:boolean[]}>('yr-faith-check.v1',{day:'',list:[]});
     const done=v.date===date?v.done:legacy.day===cityDayKey(cityCalendarDay(date))?[...(legacy.list[0]?['p0']:[]),...(legacy.list[1]?['q']:[])]:[];
     const prayers=['الفجر','الظهر','العصر','المغرب','العشاء'];
-    const rawatib=Array.from({length:12},(_,i)=>i<2?'قبل الفجر':i<6?'قبل الظهر':i<8?'بعد الظهر':i<10?'بعد المغرب':'بعد العشاء');
+    const rawatib=['٢ قبل الفجر','٢ قبل الفجر','٤ قبل الظهر','٤ قبل الظهر','٤ قبل الظهر','٤ قبل الظهر','٢ بعد الظهر','٢ بعد الظهر','٢ بعد المغرب','٢ بعد المغرب','٢ بعد العشاء','٢ بعد العشاء'];
     function toggle(k:string){save({date,done:done.includes(k)?done.filter(x=>x!==k):[...done,k]});}
     const group=(title:string,prefix:string,items:string[])=><details className="yr-details" open={prefix==='p'||undefined}><summary>{title} · <bdi>{format(done.filter(x=>x.startsWith(prefix)).length)}/{format(items.length)}</bdi></summary>{items.map((item,i)=><label className="yr-check" key={i}><input type="checkbox" checked={done.includes(prefix+i)} onChange={()=>toggle(prefix+i)}/>{item}</label>)}</details>;
     return <div className="yr-card"><h2 className="yr-site-heading">أورادي اليومية</h2>{group('الصلوات المفروضة','p',prayers)}{group('السنن الرواتب (ركعات)','r',rawatib)}<label className="yr-check"><input type="checkbox" checked={done.includes('q')} onChange={()=>toggle('q')}/>قرأت ورد القرآن</label><Caption><TextLink href="https://sunnah.com/muslim:728a">فضل اثنتي عشرة ركعة تطوّعًا · صحيح مسلم</TextLink></Caption><Link className="file-button" to="/daily?adhkar">أذكار الصباح والمساء والنوم</Link></div>;
