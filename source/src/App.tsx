@@ -668,22 +668,48 @@ function Notes() {
 }
 
 const weekNames = ['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
-function weekDate(delta: number) { const d = new Date(); d.setHours(12,0,0,0); d.setDate(d.getDate() - d.getDay() + delta); return d; }
+function cityCalendarDay(date: string) { const [d,m,y]=date.split('-').map(Number); return new Date(Date.UTC(y,m-1,d,12)); }
+function cityDayKey(d: Date) { return `${d.getUTCFullYear()}-${d.getUTCMonth()+1}-${d.getUTCDate()}`; }
 function dayKey(d: Date) { return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`; }
 function WeekNotes() {
-    const [week,setWeek] = useState(0);
-    const [active,setActive] = useState(() => {const m=location.hash.match(/[?]day=([0-6])$/);return m?Number(m[1]):new Date().getDay();});
-    const [notes,setNotes,saved] = useLocalState<Record<string,string>>('yr-weeknotes.v1', {});
-    const key = dayKey(weekDate(week*7+active));
-    const today = dayKey(new Date());
-    const long = new Intl.DateTimeFormat('ar',{day:'numeric',month:'long'});
+    const p=usePrayers(1000);
+    const day=cityCalendarDay(p.date);
+    const [week,setWeek]=useState(0);
+    const [dayOverride,setDay]=useState<number|null>(null);
+    const m=location.hash.match(/[?]day=([0-6])$/);const active=dayOverride??(m?Number(m[1]):day.getUTCDay());
+    const [notes,setNotes,saved]=useLocalState<Record<string,string>>('yr-weeknotes.v1',{});
+    const weekDate=(i:number)=>new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-day.getUTCDay()+7*week+i,12));
+    const key=cityDayKey(weekDate(active));
+    const long=new Intl.DateTimeFormat('ar-EG',{day:'numeric',month:'long',timeZone:'UTC',calendar:'gregory'});
     return <section aria-label="ملاحظات الأسبوع" className="yr-card">
         <h2 className="yr-site-heading">ملاحظات الأسبوع</h2>
-        <div className="yr-actions"><FileButton onClick={()=>setWeek(week-1)}>الأسبوع السابق</FileButton><FileButton onClick={()=>{setWeek(0);setActive(new Date().getDay());}}>الأسبوع الحالي</FileButton><FileButton onClick={()=>setWeek(week+1)}>الأسبوع التالي</FileButton></div>
-        <div className="yr-week">{weekNames.map((n,i)=><FileButton key={n} compact selected={active===i} onClick={()=>setActive(i)}>{n} {dayKey(weekDate(week*7+i))===today?'•':''}{notes[dayKey(weekDate(week*7+i))]?' ✓':''}</FileButton>)}</div>
-        <label className="yr-story-label">ملاحظات {weekNames[active]} · {long.format(weekDate(week*7+active))}<textarea rows={4} maxLength={2500} value={notes[key]||''} onChange={e=>{const next={...notes}; if(e.target.value)next[key]=e.target.value;else delete next[key];setNotes(next);}} placeholder="اكتب ملاحظات اليوم هنا…"/></label>
+        <div className="yr-actions"><FileButton onClick={()=>setWeek(week-1)}>الأسبوع السابق</FileButton><FileButton onClick={()=>{setWeek(0);setDay(day.getUTCDay());}}>الأسبوع الحالي</FileButton><FileButton onClick={()=>setWeek(week+1)}>الأسبوع التالي</FileButton></div>
+        <div className="yr-week">{weekNames.map((n,i)=><FileButton key={n} compact selected={active===i} onClick={()=>setDay(i)}>{n} {cityDayKey(weekDate(i))===cityDayKey(day)?'•':''}{notes[cityDayKey(weekDate(i))]?' ✓':''}</FileButton>)}</div>
+        <label className="yr-story-label">ملاحظات {weekNames[active]} · {long.format(weekDate(active))}<textarea rows={4} maxLength={2500} value={notes[key]||''} onChange={e=>{const next={...notes};if(e.target.value)next[key]=e.target.value;else delete next[key];setNotes(next);}} placeholder="اكتب ملاحظات اليوم هنا…"/></label>
         <Caption>كل تاريخ له ملاحظاته. الحفظ تلقائي. {saved.message}</Caption>
     </section>;
+}
+function TodayNote({day}:{day:Date}){
+    const [notes,setNotes,saved]=useLocalState<Record<string,string>>('yr-weeknotes.v1',{});
+    const [openDay,selectDay]=useState(day);
+    const [draft,edit]=useState(''),[time,setTime]=useState(''),[status,setStatus]=useState('');
+    const alarm=useContext(AlarmCtx)!;
+    const dlg=useRef<HTMLDialogElement>(null);
+    const k=cityDayKey(openDay), title=weekNames[openDay.getUTCDay()];
+    function open(){selectDay(day);edit(notes[cityDayKey(day)]||'');setTime('');setStatus('');dlg.current?.showModal();}
+    function save(){const n={...notes};if(draft.trim())n[k]=draft;else delete n[k];setNotes(n);if(time&&draft.trim())alarm.add(time,draft.trim().slice(0,100));setTime('');setStatus(time&&draft.trim()?'تم ضبط تذكير للموعد القادم بتوقيت الجهاز.':draft.trim()?'تم حفظ الملاحظة.':'تم مسح الملاحظة.');}
+    return <>
+    <FileButton className="yr-today-note" onClick={open}>ملاحظة اليوم{notes[cityDayKey(day)]?' ✓':''}</FileButton>
+    <dialog ref={dlg} className="yr-menu yr-note-dialog" aria-label={'ملاحظة '+title}><div className="yr-dialog-inner">
+        <div className="yr-side-head"><strong>ملاحظة - {title}</strong><FileButton compact variant="ghost" aria-label="إغلاق الملاحظة" onClick={()=>dlg.current?.close()}>✕</FileButton></div>
+        <Caption>{new Intl.DateTimeFormat('ar-EG',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC',calendar:'gregory'}).format(openDay)}</Caption>
+        <label className="yr-story-label">ملاحظتك<textarea rows={4} maxLength={2500} value={draft} onChange={e=>edit(e.target.value)} placeholder="اكتب ملاحظات اليوم هنا…"/></label>
+        <label className="yr-story-label">وقت تذكير اختياري (بتوقيت الجهاز)<input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
+        {time&&<Caption>التذكير للموعد القادم، والموقع مفتوح وأمامك. فعّل صوته من صفحة المنبه.</Caption>}
+        <FileButton variant="primary" onClick={save}>{time&&draft.trim()?'حفظ + تذكير':'حفظ الملاحظة'}</FileButton>
+        <Caption>{saved.message}</Caption>{status&&<p role="status" className="yr-copy">{status}</p>}
+        <div className="yr-actions"><Link className="file-button" to="/daily" onClick={()=>dlg.current?.close()}>ملاحظات الأسبوع</Link><FileButton onClick={()=>dlg.current?.close()}>اقفل</FileButton></div>
+    </div></dialog></>;
 }
 function FaithChecklist() {
     const t=dayKey(new Date()); const [v,save]=useLocalState<{day:string;list:boolean[]}>('yr-faith-check.v1',{day:t,list:[]});const selected=v.day===t?v.list:[];
@@ -908,7 +934,8 @@ function usePrayers(tick: number) {
         const a = new AbortController();
         setErr('');
         const [d,m,y] = date.split('-').map(Number);
-        const tomorrow = localDate(new Date(Date.UTC(y,m-1,d+1,12)),tz);
+        const tomorrowDay = new Date(Date.UTC(y,m-1,d+1,12));
+        const tomorrow = localDate(tomorrowDay,'UTC');
         const fetchDay = async (day: string) => {
             const params = new URLSearchParams({ latitude: String(c.lat), longitude: String(c.lon), timezonestring: tz });
             if (c.method) params.set('method', String(c.method));
@@ -947,22 +974,25 @@ function PrayerStatus({p}: {p: ReturnType<typeof usePrayers>}) {
 }
 type PrayerPrefs={enabled:boolean; play:boolean; pause:boolean; voice:string; lead:number; resume:number};
 const prayerDefaults:PrayerPrefs={enabled:false,play:true,pause:false,voice:'makkah',lead:0,resume:0};
-const PrayerCtx=createContext<{prefs:PrayerPrefs;save:(p:PrayerPrefs)=>void;test:(v:string)=>void;status:string}|null>(null);
+const PrayerCtx=createContext<{prefs:PrayerPrefs;save:(p:PrayerPrefs)=>void;test:(v:string)=>void;status:string;soundReady:boolean}|null>(null);
 function usePrayerAlert(engine: ReturnType<typeof useRadioEngine>) {
     const p=usePrayers(1000);
     const [prefs,save]=useLocalState('yr-prayer-alerts.v1',prayerDefaults);
     const clip=useRef<HTMLAudioElement|null>(null);
     const [status,setStatus]=useState('');
+    const [soundReady,setSoundReady]=useState(false);
     const [message,setMessage]=useState('');
     const [waiting,setWaiting]=useState(false);
     const armed=useRef(false), timer=useRef<number>(), finish=useRef<(()=>void)|null>(null), resume=useRef<(()=>void)|null>(null);
     const fired=useRef(new Set<string>());
-    function abort(back:boolean){clearTimeout(timer.current);finish.current=null;clip.current?.pause();setWaiting(false);if(back)resume.current?.();resume.current=null;}
-    function test(v:string){abort(true);const a=clip.current??(clip.current=new Audio());a.src=adhanSounds[v]??adhanSounds.makkah;void a.play().then(()=>{armed.current=true;setStatus('تم تشغيل الأذان التجريبي لهذه الجلسة.');}).catch(()=>setStatus('المتصفح لم يسمح بالصوت. جرّب مرة أخرى.'));}
+    function abort(back:boolean){clearTimeout(timer.current);finish.current=null;if(clip.current){clip.current.onended=null;clip.current.onerror=null;clip.current.pause();}setWaiting(false);if(back)resume.current?.();resume.current=null;}
+    function test(v:string){abort(true);const a=clip.current??(clip.current=new Audio());a.onended=null;a.onerror=null;a.src=adhanSounds[v]??adhanSounds.makkah;void a.play().then(()=>{armed.current=true;setSoundReady(true);setStatus('تم تفعيل صوت الأذان لهذه الجلسة.');}).catch(()=>{armed.current=false;setSoundReady(false);setStatus('تعذر تشغيل العينة. جرّب تشغيل الصوت مرة أخرى.');});}
     useEffect(()=>()=>{clearTimeout(timer.current);clip.current?.pause();},[]);
     useEffect(()=>{
+        function check(){
         if(!prefs.enabled||document.hidden||!p.data)return;
-        const min=Math.floor(secs(p.time)/60);
+        const now=new Date();if(localDate(now,p.tz)!==p.date)return;
+        const min=Math.floor(secs(localTime(now,p.tz))/60);
         for(const prayer of p.data.times){
             if(prayer.name==='الشروق')continue;
             const due=secs(prayer.time)/60;
@@ -972,18 +1002,26 @@ function usePrayerAlert(engine: ReturnType<typeof useRadioEngine>) {
             if(fired.current.size>40)fired.current.clear();fired.current.add(key);
             setMessage(kind==='now'?'حان وقت صلاة '+prayer.name:'باقي '+format(prefs.lead)+' دقائق على صلاة '+prayer.name);
             if(kind!=='now')continue;
+            if(prefs.play&&!armed.current)setMessage('حان وقت صلاة '+prayer.name+' · فعّل الصوت من إعدادات الأذان.');
             abort(true);
             if(prefs.pause&&(armed.current||!prefs.play))resume.current=engine.pauseForAdhan();
-            const end=()=>{if(!finish.current)return;finish.current=null;clearTimeout(timer.current);setWaiting(false); if(prefs.resume<0){resume.current=null;return;} if(resume.current)timer.current=window.setTimeout(()=>{const cb=resume.current;resume.current=null;cb?.();},prefs.resume*60000);};
+            const end=()=>{if(finish.current!==end)return;finish.current=null;clearTimeout(timer.current);setWaiting(false); if(prefs.resume<0){resume.current=null;return;} if(resume.current)timer.current=window.setTimeout(()=>{const cb=resume.current;resume.current=null;cb?.();},prefs.resume*60000);};
             finish.current=end;
             if(prefs.play&&armed.current){
-                const media=clip.current??(clip.current=new Audio());media.src=adhanSounds[prefs.voice]??adhanSounds.makkah; media.onended=end;media.onerror=end;
+                const media=clip.current??(clip.current=new Audio());const src=adhanSounds[prefs.voice]??adhanSounds.makkah;
+                if(media.src!==src)media.src=src;else try{media.currentTime=0;}catch{}
+                const failed=()=>{if(finish.current!==end)return;setStatus('تعذر تشغيل الأذان؛ يظهر التنبيه على الشاشة.');setMessage('حان وقت صلاة '+prayer.name+' · تعذر تشغيل الصوت.');end();};
+                media.onended=end;media.onerror=failed;
                 timer.current=window.setTimeout(()=>{media.pause();end();},300000);setWaiting(true);
-                void media.play().catch(()=>{setStatus('تعذر تشغيل الأذان؛ يظهر التنبيه على الشاشة.');end();});
+                void media.play().catch(failed);
             }else end();
         }
+        }
+        check();
+        document.addEventListener('visibilitychange',check);
+        return ()=>document.removeEventListener('visibilitychange',check);
     },[p.time,p.data,p.city,p.date,prefs]);
-    return {prefs,save:(v:PrayerPrefs)=>{abort(true);save(v);},test,status,message,waiting,close:()=>{abort(true);setMessage('');}};
+    return {prefs,save:(v:PrayerPrefs)=>{abort(true);save(v);},test,status,soundReady,message,waiting,close:()=>{abort(true);setMessage('');}};
 }
 function AdhanSettings(){
     const a=useContext(PrayerCtx)!;const panel=useRef<HTMLDialogElement>(null);const [draft,edit]=useState(a.prefs);
@@ -993,10 +1031,10 @@ function AdhanSettings(){
     <label className="yr-check"><input type="checkbox" checked={draft.pause} onChange={e=>edit({...draft,pause:e.target.checked})}/>أوقف الراديو وقت الأذان</label>
     <label className="yr-check"><input type="checkbox" checked={draft.play} onChange={e=>edit({...draft,play:e.target.checked})}/>شغّل صوت الأذان</label>
     <label>صوت الأذان<select value={draft.voice} onChange={e=>edit({...draft,voice:e.target.value})}><option value="makkah">الأذان الأول</option><option value="madinah">الأذان الثاني</option></select></label>
-    <FileButton onClick={()=>a.test(draft.voice)}>جرّب وفعّل الصوت لهذه الجلسة</FileButton>{a.status&&<Caption>{a.status}</Caption>}
+    <FileButton selected={a.soundReady} onClick={()=>a.test(draft.voice)}>{a.soundReady?'جرّب صوت الأذان مرة أخرى':'جرّب وفعّل الصوت لهذه الجلسة'}</FileButton><span role="status">{a.status}</span>
     <label>التذكير قبل الصلاة<select value={draft.lead} onChange={e=>edit({...draft,lead:Number(e.target.value)})}><option value="0">بدون</option><option value="5">٥ دقائق</option><option value="10">١٠ دقائق</option><option value="15">١٥ دقيقة</option></select></label>
     <label>استئناف الراديو<select value={draft.resume} onChange={e=>edit({...draft,resume:Number(e.target.value)})}><option value="0">بعد انتهاء الأذان</option><option value="5">بعد ٥ دقائق إضافية</option><option value="-1">استئناف يدوي</option></select></label>
-    <Caption>تستخدم المواقيت المدينة المختارة. التنبيهات تعمل والموقع مفتوح وأمامك، وقد يتطلب الصوت إذنًا بعد كل فتح. اختيار المدينة من شريط الأعلى أو من المواقيت.</Caption>
+    <Caption>الأذان يتبع توقيت المدينة المختارة. اضغط زر تفعيل الصوت بعد فتح الموقع واتركه ظاهرًا حتى موعد الصلاة. على آيفون يمكنك إضافته للشاشة الرئيسية من قائمة المشاركة في Safari؛ حتى بعد التثبيت، لا تعتمد على تشغيل الأذان مع قفل الشاشة أو عند الخروج من التطبيق.</Caption>
     <div className="yr-actions"><FileButton variant="primary" onClick={()=>{a.save(draft);panel.current?.close();}}>تم وحفظ</FileButton><FileButton onClick={()=>panel.current?.close()}>إلغاء</FileButton></div>
     </div></dialog></>;
 }
@@ -1053,8 +1091,8 @@ function Home() {
     const [custom] = useLocalState<Channel[]>('yr-channels.v1', []);
     const [lastRadio] = useLocalState<string>('yr-last-radio.v1','');
     const savedName = bookmark ? surahs[bookmark.surah-1]?.[1] : '';
-    const [dd,mm,yy] = p.date.split('-').map(Number);
-    const localDay = new Date(Date.UTC(yy,mm-1,dd,12));
+    const dd = Number(p.date.split('-')[0]);
+    const localDay = cityCalendarDay(p.date);
     const dow = localDay.getUTCDay();
     const gregorian = new Intl.DateTimeFormat('ar-EG',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC',calendar:'gregory'}).format(localDay);
     const board = [
@@ -1075,6 +1113,7 @@ function Home() {
         </section>
         <Link className="yr-ramadan-banner" to="/ramadan">🌙 قسم رمضان · الصيام والإفطار والتراويح والورد اليومي</Link>
         <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
+        <TodayNote day={localDay}/>
         <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/ramadan','moon','الصيام'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
     </div>;
 }
@@ -1724,11 +1763,48 @@ function LayoutTop() {
       <IconAction icon="install" label="تثبيت التطبيق" onClick={()=>installPanel.current?.showModal()}/>
       <IconAction icon="star" label="المفضلة" href="#/radio?favorites"/>
       <IconAction icon="notes" label="ملاحظاتي" href="#/notebook"/>
+      <IconAction icon="headphones" label="إعدادات الجزيرة" onClick={()=>dispatchEvent(new Event('yr-island-settings'))}/>
     </div><dialog ref={installPanel} className="yr-menu yr-city-dialog" aria-label="تثبيت التطبيق"><div className="yr-city-panel"><div className="yr-side-head"><strong>تثبيت التطبيق</strong><FileButton compact variant="ghost" onClick={()=>installPanel.current?.close()}>✕</FileButton></div><p className="yr-copy">على آيفون: من Safari اضغط زر المشاركة (مربع بسهم) ثم «إضافة إلى الشاشة الرئيسية». على أندرويد: من قائمة المتصفح اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</p></div></dialog><dialog ref={panel} className="yr-menu yr-side-dialog" aria-label="القائمة"><SideMenu close={()=>panel.current?.close()}/><div className="yr-actions" style={{padding:8}}><FileButton onClick={()=>{if(ready)setTheme({...theme,mode:theme.mode==='dark'?'light':'dark'});}}>{theme.mode==='dark'?'☀ نهاري':'☾ ليلي'}</FileButton><FileButton onClick={()=>panel.current?.close()}>اقفل القائمة</FileButton></div></dialog><dialog ref={cityPanel} className="yr-menu yr-city-dialog" aria-label="اختيار الدولة والمدينة"><div className="yr-city-panel"><div className="yr-side-head"><strong>اختر الدولة والمدينة</strong><FileButton compact variant="ghost" onClick={()=>cityPanel.current?.close()}>✕</FileButton></div><TownPicker/><div className="yr-actions"><Link className="file-button" to="/times" onClick={()=>cityPanel.current?.close()}>افتح المواقيت والقبلة</Link></div></div></dialog></>;
 }
 function PrayerRuntime({engine,children}:React.PropsWithChildren<{engine:ReturnType<typeof useRadioEngine>}>) {
     const a=usePrayerAlert(engine);
     return <PrayerCtx.Provider value={a}>{children}{a.message&&<div className="yr-adhan-notification" role="status"><span>{a.message}</span><FileButton compact onClick={a.close}>{a.waiting?'إيقاف الأذان':'إخفاء'}</FileButton></div>}</PrayerCtx.Provider>;
+}
+type IslandPrefs={side:'left'|'center'|'right';edge:'top'|'bottom';meter:boolean;controls:boolean;name:boolean};
+const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:true,name:true};
+function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:string}){
+    const [saved,save,storage]=useLocalState<IslandPrefs>('yr-island.v1',baseIsland);
+    const prefs={...baseIsland,...saved};
+    const [collapsed,collapse]=useState(false);
+    const dlg=useRef<HTMLDialogElement>(null);
+    const active=engine.playing||engine.status==='reconnecting';
+    const set=(patch:Partial<IslandPrefs>)=>save({...prefs,...patch});
+    useEffect(()=>{const open=()=>dlg.current?.showModal();addEventListener('yr-island-settings',open);return()=>removeEventListener('yr-island-settings',open);},[]);
+    useEffect(()=>{if(!active)collapse(false);},[active]);
+    return <>
+      <div className="yr-mediabar" data-side={prefs.side} data-edge={prefs.edge} role="region" aria-label="المشغّل المستمر" hidden={!active||collapsed}>
+      {engine.current&&<>
+        <div className="yr-mediabar-head">
+          {prefs.meter&&<span className="yr-eq" data-live={engine.playing||undefined} aria-hidden="true"><span/><span/><span/></span>}
+          <Link className="yr-mediabar-name" to={engine.current.route??(engine.showVideo?'/fm':'/radio')}>{prefs.name?engine.current.name:'المشغّل'}{prefs.name&&engine.source==='recording'?' · تسجيل':prefs.name&&engine.source==='audio-only'?' · صوت فقط':''}{engine.status==='reconnecting'?' · جارٍ إعادة الاتصال…':''}</Link>
+          <FileButton compact variant="ghost" aria-label="إعدادات الجزيرة" onClick={()=>dlg.current?.showModal()}>⚙</FileButton>
+          <FileButton compact variant="ghost" aria-label="طي الجزيرة" onClick={()=>collapse(true)}>−</FileButton>
+          <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
+        </div>
+        {prefs.name&&engine.showVideo&&path!=='/radio'&&path!=='/fm'&&<Caption>اضغط اسم البث للعودة للمشاهدة.</Caption>}
+      </>}
+      <audio dir="ltr" ref={engine.audio} controls={prefs.controls} preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo||!prefs.controls} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()}/>
+      </div>
+      {active&&collapsed&&<button type="button" className="file-button yr-island-recall" data-side={prefs.side} data-edge={prefs.edge} aria-label="إظهار الجزيرة" onClick={()=>collapse(false)}>{prefs.edge==='top'?'⌄':'⌃'} 🎧</button>}
+      <dialog className="yr-menu yr-island-dialog" aria-label="إعدادات الجزيرة" ref={dlg}><div className="yr-dialog-inner">
+        <div className="yr-side-head"><strong>⚙ إعدادات الجزيرة</strong><FileButton compact variant="ghost" aria-label="إغلاق الإعدادات" onClick={()=>dlg.current?.close()}>✕</FileButton></div>
+        <fieldset className="yr-island-options"><legend>المكان أفقيًا</legend>{([['right','يمين'],['center','وسط'],['left','شمال']] as const).map(([k,n])=><FileButton key={k} selected={prefs.side===k} aria-pressed={prefs.side===k} onClick={()=>set({side:k})}>{n}</FileButton>)}</fieldset>
+        <fieldset className="yr-island-options"><legend>المكان عموديًا</legend>{([['top','فوق'],['bottom','تحت']] as const).map(([k,n])=><FileButton key={k} selected={prefs.edge===k} aria-pressed={prefs.edge===k} onClick={()=>set({edge:k})}>{n}</FileButton>)}</fieldset>
+        <fieldset className="yr-island-options yr-island-display"><legend>يظهر في الجزيرة</legend>{([['name','اسم القارئ أو المحطة'],['meter','مؤشر التشغيل'],['controls','أزرار التحكم بالصوت']] as const).map(([k,n])=><label className="yr-check" key={k}><input type="checkbox" checked={prefs[k]} onChange={e=>set({[k]:e.target.checked})}/>{n}</label>)}</fieldset>
+        <Caption>{storage.message} طي الجزيرة لا يوقف الصوت.</Caption>
+        <div className="yr-actions"><FileButton onClick={()=>save(baseIsland)}>استعد الافتراضي</FileButton><FileButton variant="primary" onClick={()=>dlg.current?.close()}>تم</FileButton></div>
+      </div></dialog>
+    </>;
 }
 export function App() {
     const [theme, setTheme, themeSaved] = useLocalState<Theme>('yr-theme.v1', { mode: 'dark', accent: 'emerald' });
@@ -1777,17 +1853,7 @@ export function App() {
                 <FileButton variant="secondary" compact selected={edit} onClick={() => setEdit(!edit)}>{edit ? 'إنهاء تعديلات الجهاز' : 'تعديلات جهازي'}</FileButton>
             </div>}
             {edit && <p className="yr-copy">لإضافة قناة افتح الراديو. للحديث والملاحظات افتح اليومية. الحفظ على هذا المتصفح فقط، ولا يغيّر نسخة الزوار.</p>}
-            <div className="yr-mediabar" role="region" aria-label="المشغّل المستمر" hidden={!engine.playing&&engine.status!=='reconnecting'}>
-                {engine.current && <>
-                <div className="yr-mediabar-head">
-                    <span className="yr-eq" data-live={engine.playing || undefined} aria-hidden="true"><span /><span /><span /></span>
-                    <Link className="yr-mediabar-name" to={engine.current.route??(engine.showVideo ? '/fm' : '/radio')}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'reconnecting' ? ' · جارٍ إعادة الاتصال…' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
-                    <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
-                </div>
-                {engine.showVideo && path !== '/radio' && path !== '/fm' && <Caption>الفيديو مستمر في الخلفية. اضغط الاسم للعودة للمشاهدة.</Caption>}
-                </>}
-                <audio dir="ltr" ref={engine.audio} controls preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()} />
-            </div>
+            <Island engine={engine} path={path}/>
             <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{bottomTabs.map(([to,icon,n])=><NavLink end={to==='/'} to={to} key={to}><Icon name={icon}/><span>{n}</span></NavLink>)}</nav>
             {alarm.ring&&<div className="yr-alarm-ring" role="alert"><strong>⏰ {alarm.ring.label}</strong><FileButton onClick={()=>alarm.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>alarm.dismiss(true)}>غفوة ٥ دقائق</FileButton></div>}
             <Routes>
@@ -1823,4 +1889,4 @@ export function App() {
         </EditCtx.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-                                                                                                                                                                  }
+    }
