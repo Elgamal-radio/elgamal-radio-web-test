@@ -57,6 +57,7 @@ function useRadioEngine() {
         const url = kind === 'recording' ? ch.recording : kind === 'audio-only' ? ch.audioUrl : ch.url;
         if (!media || !url) return;
         const id = ++attempt.current;
+        for(const other of document.querySelectorAll<HTMLMediaElement>('.yr-app audio,.yr-app video'))if(other!==media&&!other.paused&&other.dataset.alertSound!=='true')other.pause();
         clearConnect();
         if (player.current && player.current !== media) { player.current.pause(); player.current.removeAttribute('src'); player.current.load(); }
         player.current = media;
@@ -1327,7 +1328,7 @@ function Recitations() {
     const [rid, setRid] = useState(123);
     const [surah, setSurah] = useState(1);
     const [audioErr, setAudioErr] = useState('');
-    const audio = useRef<HTMLAudioElement>(null);
+    const engine=useContext(RadioCtx)!;
     useEffect(() => {
         const request = new AbortController();
         fetch('https://www.mp3quran.net/api/v3/reciters?language=ar', {signal: request.signal})
@@ -1350,6 +1351,8 @@ function Recitations() {
     }, []);
     const reciter = reciters.find(r => r.id === rid) ?? firstReciter;
     const src = reciter.server + String(surah).padStart(3, '0') + '.mp3';
+    const channel:Channel={id:`recite:${rid}:${surah}`,name:`${reciter.name} · ${surahs[surah-1][1]}`,detail:'تلاوة مسجّلة',url:src,route:'/reciters'};
+    const active=engine.current?.id===channel.id;
     return <div className="yr-card">
         <p className="yr-label">مكتبة التلاوات المسجّلة</p>
         <p className="yr-copy">اختر القارئ والسورة واستمع للتلاوة كاملة، من مكتبة mp3quran.net.</p>
@@ -1365,10 +1368,9 @@ function Recitations() {
                     {surahs.filter(([n]) => reciter.allowed.includes(n)).map(([n, nm]) => <option key={n} value={n}>{format(n)} · {nm}</option>)}
                 </select>
             </label>
-            <audio dir="ltr" ref={audio} key={src} src={src} controls preload="none" style={{ width: '100%', minWidth: 0 }} onPlaying={() => setAudioErr('')} onError={() => setAudioErr('تعذر تشغيل التسجيل هنا. افتحه مباشرة أو جرّب قارئًا آخر.')} />
-            <div className="yr-actions"><FileButton variant="primary" onClick={() => { const a = audio.current; if (a) void a.play().catch(() => setAudioErr('تعذر تشغيل التسجيل هنا. جرّب قارئًا آخر.')); }}>شغّل التلاوة</FileButton></div>
+            <div className="yr-actions"><FileButton variant="primary" onClick={()=>engine.start(channel,'live')}>شغّل التلاوة</FileButton>{active&&<><FileButton disabled={!engine.playing&&engine.status!=='loading'} onClick={engine.stop}>إيقاف مؤقت</FileButton><FileButton onClick={engine.stopFully}>إيقاف كامل</FileButton></>}</div>
             <details className="yr-details"><summary>التسجيل لا يعمل؟ افتحه مباشرة</summary><div className="yr-actions"><ButtonLink variant="secondary" href={src}>افتح التسجيل مباشرة</ButtonLink></div></details>
-            {audioErr && <p role="status" className="yr-muted">{audioErr}</p>}
+            {(audioErr||active&&engine.error)&&<p role="status" className="yr-muted">{audioErr||engine.error}</p>}
         </div>
     </div>;
 }
@@ -1716,6 +1718,8 @@ export function App() {
     const engine = useRadioEngine();
     const path = usePath();
     const onHome = path==='/';
+    const [recitersOpened,setRecitersOpened]=useState(path==='/reciters');
+    useEffect(()=>{if(path==='/reciters')setRecitersOpened(true);},[path]);
     useEffect(() => {
         if (!theme.auto || !themeSaved.ready) return;
         const apply = () => { const h = new Date().getHours(); const want = h >= 6 && h < 18 ? 'light' : 'dark'; if (theme.mode !== want) setTheme({ ...theme, mode: want }); };
@@ -1731,7 +1735,11 @@ export function App() {
         <AlarmCtx.Provider value={alarm}>
         <RadioCtx.Provider value={engine}>
         <PrayerRuntime engine={engine}>
-        <div className={desk ? 'yr-app yr-desk' : 'yr-app'} data-theme={theme.mode} data-accent={theme.accent} data-palette={theme.palette ?? 'elgamal'} data-glass={(theme.glass ?? 0) > 0 ? 'on' : undefined} style={{
+        <div onPlayCapture={e=>{
+            const m=e.target;if(!(m instanceof HTMLMediaElement)||m===engine.audio.current||m===engine.video.current||m.dataset.alertSound==='true')return;
+            if(engine.playing||engine.status==='loading')engine.stop();
+            for(const other of e.currentTarget.querySelectorAll<HTMLMediaElement>('audio,video'))if(other!==m&&!other.paused&&other.dataset.alertSound!=='true')other.pause();
+        }} className={desk ? 'yr-app yr-desk' : 'yr-app'} data-theme={theme.mode} data-accent={theme.accent} data-palette={theme.palette ?? 'elgamal'} data-glass={(theme.glass ?? 0) > 0 ? 'on' : undefined} style={{
             ...(theme.bg === 'custom' && theme.bgImage ? { backgroundImage: `url(${theme.bgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } :
                theme.bg && theme.bg !== 'theme' ? { backgroundImage: (bgChoices.find(b => b[0] === theme.bg) ?? bgChoices[0])[2] } : {}),
             ['--yr-dim' as string]: theme.dim ?? 0, ['--yr-glass' as string]: (theme.glass ?? 0) + 'px'}}>
@@ -1754,7 +1762,7 @@ export function App() {
                 {engine.current && <>
                 <div className="yr-mediabar-head">
                     <span className="yr-eq" data-live={engine.playing || undefined} aria-hidden="true"><span /><span /><span /></span>
-                    <Link className="yr-mediabar-name" to={engine.showVideo ? '/fm' : '/radio'}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
+                    <Link className="yr-mediabar-name" to={engine.current.route??(engine.showVideo ? '/fm' : '/radio')}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
                     <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
                 </div>
                 {engine.showVideo && path !== '/radio' && path !== '/fm' && <Caption>الفيديو مستمر في الخلفية. اضغط الاسم للعودة للمشاهدة.</Caption>}
@@ -1763,6 +1771,7 @@ export function App() {
             </div>
             <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{bottomTabs.map(([to,icon,n])=><NavLink end={to==='/'} to={to} key={to}><Icon name={icon}/><span>{n}</span></NavLink>)}</nav>
             {alarm.ring&&<div className="yr-alarm-ring" role="alert"><strong>⏰ {alarm.ring.label}</strong><FileButton onClick={()=>alarm.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>alarm.dismiss(true)}>غفوة ٥ دقائق</FileButton></div>}
+            {(recitersOpened||path==='/reciters')&&<div hidden={path!=='/reciters'}><Recitations/></div>}
             <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/radio" element={<Radio />} />
@@ -1776,7 +1785,7 @@ export function App() {
                 <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
                 <Route path="/library" element={<LibraryHome/>} />
                 <Route path="/worship" element={<WorshipHome/>} />
-                <Route path="/reciters" element={<Recitations/>} />
+                <Route path="/reciters" element={null} />
                 <Route path="/ramadan" element={<Ramadan/>} />
                 <Route path="/themes" element={<ThemeStudio/>} />
                 <Route path="/books" element={<Library section="books"/>} />
@@ -1795,4 +1804,4 @@ export function App() {
         </EditCtx.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-        }
+            }
