@@ -5,6 +5,7 @@ import {pages, juzs} from './mushafData';
 import {readerVoices} from './reciterCatalog';
 import {hadiths} from './hadith';
 import {storyEpisodes} from './storyEpisodes';
+import {countryCodes} from './countryCodes';
 import {channels as baseChannels, adhkar, Channel} from './radio';
 import {compassHeading, CompassEvent, kaba, norm, qibla} from './compass';
 import banner from './photos/cover.jpg';
@@ -679,7 +680,7 @@ function Notebook() {
 
 /* ---------------- المواقيت والتقويم والقبلة ---------------- */
 
-type Town = { id: string; label: string; region: string; lat: number; lon: number; tz: string; method?: number };
+type Town = { id: string; label: string; region: string; lat: number; lon: number; tz: string; method?: number; cc?: string; admin?: string; alias?: string };
 const city = (country: string, tz: string, method: number | undefined, list: [string, number, number][]): Town[] => list.map(([label, lat, lon]) => ({ id: label, label, region: country, lat, lon, tz, ...(method ? { method } : {}) }));
 const cities: Town[] = [
     ...city('السعودية', 'Asia/Riyadh', 4, [['جدة',21.4858,39.1925],['مكة المكرمة',21.4225,39.8262],['المدينة المنورة',24.5247,39.5692],['الرياض',24.7136,46.6753],['الدمام',26.4207,50.0888],['الخبر',26.2172,50.1971],['أبها',18.2164,42.5053],['الطائف',21.2703,40.4158],['تبوك',28.3838,36.555],['بريدة',26.326,43.975],['حائل',27.5114,41.7208]]),
@@ -703,10 +704,27 @@ const cities: Town[] = [
     ...city('موريتانيا', 'Africa/Nouakchott', undefined, [['نواكشوط',18.0735,-15.9582]]),
     ...city('تركيا', 'Europe/Istanbul', undefined, [['إسطنبول',41.0082,28.9784],['أنقرة',39.9334,32.8597],['إزمير',38.4237,27.1428],['بورصة',40.1885,29.061]]),
 ];
-const countries = [...new Set(cities.map(c => c.region))];
-const TownCtx = createContext({custom: [] as Town[], setCustom: (_: Town[]) => {}, ready: false, message: '', id: 'جدة', setId: (_: string) => {}, choiceReady: false, choiceMessage: ''});
+const historicCountryCodes=['SA','EG','AE','KW','QA','BH','OM','JO','PS','LB','SY','IQ','YE','LY','TN','DZ','MA','SD','MR','TR'];
+const historicCountries=[...new Set(cities.map(c=>c.region))];
+const displayRegions=typeof Intl.DisplayNames==='function'?new Intl.DisplayNames(['ar'],{type:'region'}):null;
+const countryName=(cc:string)=>historicCountries[historicCountryCodes.indexOf(cc)]??displayRegions?.of(cc)??cc;
+const countries=['SA','EG',...countryCodes.filter(cc=>cc!=='SA'&&cc!=='EG').sort((a,b)=>countryName(a).localeCompare(countryName(b),'ar'))];
+const TownCtx = createContext({custom: [] as Town[], setCustom: (_: Town[]) => {}, ready: false, message: '', id: 'جدة', setId: (_: string) => {}, directoryTown: null as Town|null, setDirectoryTown: (_:Town|null)=>{}, choiceReady: false, choiceMessage: ''});
 const townLabel = (c: Town) => c.id.startsWith('geo:') ? `${c.label} (${c.region})` : c.label;
-function useTowns() { const state = useContext(TownCtx); const towns = [...cities, ...state.custom]; return {...state, towns, current: towns.find(x => x.id === state.id) ?? cities[0]}; }
+function useTowns() { const state = useContext(TownCtx); const towns = [...cities, ...state.custom]; return {...state, towns, current: towns.find(x => x.id === state.id) ?? (state.directoryTown?.id===state.id?state.directoryTown:null) ?? cities[0]}; }
+const townCache:Partial<Record<string,Promise<Town[]>>>={};
+function loadTownDirectory(cc:string){
+    if(cc!=='EG'&&cc!=='SA')return Promise.resolve([] as Town[]);
+    if(!townCache[cc]) townCache[cc]=(async()=>{
+        const parts=await Promise.all(Array.from({length:cc==='EG'?3:1},(_,i)=>i+1).map(async i=>{
+            const res=await fetch(`./towns-${cc.toLowerCase()}-${i}.txt`);if(!res.ok)throw Error('town directory');return res.text();
+        }));
+        const bytes=Uint8Array.from(atob(parts.join('').replace(/\s/g,'')),ch=>ch.charCodeAt(0));
+        const text=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+        return (JSON.parse(text) as [number,string,string,number,number,string][]).map(([id,label,alias,lat,lon,admin])=>({id:`town:${cc}:${id}`,label,alias,admin,region:countryName(cc),cc,lat,lon,tz:cc==='SA'?'Asia/Riyadh':'Africa/Cairo',method:cc==='SA'?4:5}));
+    })().catch(e=>{delete townCache[cc];throw e;});
+    return townCache[cc]!;
+}
 type GeoResult = { id: number; name: string; admin1?: string; country?: string; country_code?: string; latitude: number; longitude: number; timezone: string; feature_code?: string };
 function TownPicker() {
     const state = useTowns();
@@ -715,8 +733,58 @@ function TownPicker() {
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);
     const req = useRef<AbortController | null>(null);
-    const [country, setCountry] = useState(() => cities.find(t => t.id === state.id)?.region ?? 'السعودية');
-    useEffect(() => { const c = cities.find(t => t.id === state.id); if (c) setCountry(c.region); }, [state.id]);
+    const [country,setCountry]=useState(()=>state.current.cc??historicCountryCodes[historicCountries.indexOf(state.current.region)]??'SA');
+    const [directory,setDirectory]=useState<Town[]>([]);
+    const [dirStatus,setDirStatus]=useState('');
+    const [dirRetry,setDirRetry]=useState(0);
+    const [filter,setFilter]=useState(''); const [dirPage,setDirPage]=useState(0);
+    const [manualLabel,setManualLabel]=useState('');const [manualLat,setManualLat]=useState('');const [manualLon,setManualLon]=useState('');
+    const [manualBusy,setManualBusy]=useState(false);const [manualError,setManualError]=useState('');
+    const manualRequest=useRef(0);const manualAbort=useRef<AbortController|null>(null);
+    useEffect(()=>()=>{manualRequest.current++;manualAbort.current?.abort();},[]);
+    useEffect(()=>{const cc=state.current.cc??historicCountryCodes[historicCountries.indexOf(state.current.region)];if(cc)setCountry(cc);},[state.id]);
+    useEffect(()=>{
+        let canceled=false;setDirectory([]);setDirStatus('');
+        if(country==='EG'||country==='SA'){
+            setDirStatus('جارٍ تحميل دليل المدن…');
+            void loadTownDirectory(country).then(rows=>{if(!canceled){setDirectory(rows);setDirStatus('');}}).catch(()=>{if(!canceled)setDirStatus('تعذر تحميل دليل المدن.');});
+        }
+        return ()=>{canceled=true;};
+    },[country,dirRetry]);
+    const region=countryName(country);
+    const presets=cities.filter(t=>t.region===region);
+    const selectedDirectory=directory.filter(t=>t.cc===country&&!presets.some(p=>normalize(p.label)===normalize(t.label)&&Math.abs(p.lat-t.lat)<.05&&Math.abs(p.lon-t.lon)<.05));
+    const needle=normalize(filter);
+    const list=[...presets,...selectedDirectory].filter(t=>!needle||[t.label,t.alias,t.admin].some(v=>v&&normalize(v).includes(needle)));
+    const paged=list.slice(dirPage*100,(dirPage+1)*100);
+    const pinned=state.custom.filter(t=>t.cc===country||(!t.cc&&t.region.endsWith(region)));
+    const chosen=state.current.cc===country||state.current.region===region?state.current:null;
+    function pick(t:Town){if(t.id.startsWith('town:'))state.setDirectoryTown(t);state.setId(t.id);setMessage(`تم اختيار ${t.label} للمواقيت والقبلة.`);}
+    function locateManual(){
+        if(!navigator.geolocation||!canUse('geolocation')){setManualError('الموقع غير متاح هنا؛ اكتب الإحداثيات يدويًا.');return;}
+        const token=++manualRequest.current;setManualBusy(true);setManualError('');
+        navigator.geolocation.getCurrentPosition(pos=>{if(token!==manualRequest.current)return;setManualLat(pos.coords.latitude.toFixed(5));setManualLon(pos.coords.longitude.toFixed(5));setManualBusy(false);},()=>{if(token!==manualRequest.current)return;setManualError('تعذر قراءة الموقع. اكتب الإحداثيات أو راجع إذن الموقع.');setManualBusy(false);},{timeout:10000,maximumAge:0,enableHighAccuracy:true});
+    }
+    async function saveManual(){
+        const parse=(text:string)=>Number(normalize(text).replace(/[،٫,]/g,'.').replace(/−/g,'-'));
+        const label=manualLabel.trim(),lat=parse(manualLat),lon=parse(manualLon);
+        if(!label||!manualLat.trim()||!manualLon.trim()||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){setManualError('اكتب اسمًا وخط عرض بين −٩٠ و٩٠ وخط طول بين −١٨٠ و١٨٠.');return;}
+        const token=++manualRequest.current;setManualBusy(true);setManualError('');
+        const controller=new AbortController();manualAbort.current=controller;const timer=window.setTimeout(()=>controller.abort(),11000);
+        try{
+            let tz=country==='SA'?'Asia/Riyadh':country==='EG'?'Africa/Cairo':'';
+            if(!tz){
+                const d=new Date(),day=[String(d.getUTCDate()).padStart(2,'0'),String(d.getUTCMonth()+1).padStart(2,'0'),d.getUTCFullYear()].join('-');
+                const res=await fetch(`https://api.aladhan.com/v1/timings/${day}?`+new URLSearchParams({latitude:String(lat),longitude:String(lon)}),{signal:controller.signal});
+                if(!res.ok)throw Error('timezone');tz=(await res.json()).data?.meta?.timezone;
+            }
+            if(!tz)throw Error('timezone');new Intl.DateTimeFormat('ar',{timeZone:tz});
+            if(token!==manualRequest.current)return;
+            add({id:`manual:${country}:${normalize(label).slice(0,50)}:${lat}:${lon}`,label,region,cc:country,lat,lon,tz,method:country==='SA'?4:country==='EG'?5:undefined});
+            setManualLabel('');setManualLat('');setManualLon('');
+        }catch{if(token===manualRequest.current)setManualError('تعذر تحديد توقيت المدينة. راجع الإحداثيات وحاول مرة أخرى.');}
+        finally{clearTimeout(timer);if(token===manualRequest.current)setManualBusy(false);}
+    }
     useEffect(() => () => req.current?.abort(), []);
     async function search() {
         if (query.trim().length < 2) { setMessage('اكتب اسم المدينة أولًا.'); return; }
@@ -724,12 +792,12 @@ function TownPicker() {
         const timer = window.setTimeout(() => request.abort(), 9000);
         setBusy(true); setMatches([]); setMessage('');
         try {
-            const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({ name: query.trim().replace(/،/g, ','), count: '15', language: 'ar', format: 'json' }), { signal: request.signal });
+            const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?' + new URLSearchParams({ name: query.trim().replace(/،/g, ','), count: '15', language: 'ar', format: 'json', countryCode:country }), { signal: request.signal });
             if (!r.ok) throw new Error();
             const v = await r.json();
             const found = ((v.results ?? []) as GeoResult[]).filter(g => g.feature_code?.startsWith('PPL') && g.name && g.country && Number.isFinite(g.latitude) && Number.isFinite(g.longitude) && g.timezone).flatMap(g => {
                 try { new Intl.DateTimeFormat('ar', { timeZone: g.timezone }); } catch { return []; }
-                return [{ id: `geo:${g.id}`, label: g.name, region: [...new Set([g.admin1, g.country].filter(n => n && n !== g.name))].join('، ') || g.country!, lat: g.latitude, lon: g.longitude, tz: g.timezone, method: g.country_code === 'SA' ? 4 : g.country_code === 'EG' ? 5 : undefined }];
+                return [{ id: `geo:${g.id}`, label: g.name, region: [...new Set([g.admin1, g.country].filter(n => n && n !== g.name))].join('، ') || g.country!, lat: g.latitude, lon: g.longitude, tz: g.timezone, cc:g.country_code, method: g.country_code === 'SA' ? 4 : g.country_code === 'EG' ? 5 : undefined }];
             });
             if (req.current !== request) return;
             setMatches(found.slice(0, 8));
@@ -739,9 +807,9 @@ function TownPicker() {
     }
     function add(t: Town) {
         if (!state.ready || !state.choiceReady) return;
-        const existing = state.towns.find(x => x.id === t.id || (Math.abs(x.lat - t.lat) < .04 && Math.abs(x.lon - t.lon) < .04));
+        const existing = state.custom.find(x => x.id === t.id || (x.cc===t.cc&&normalize(x.label)===normalize(t.label)&&Math.abs(x.lat-t.lat)<.002&&Math.abs(x.lon-t.lon)<.002));
         if (existing) state.setId(existing.id);
-        else { if (state.custom.length >= 20) { setMessage('القائمة فيها ٢٠ مدينة مضافة. احذف واحدة لإضافة مدينة أخرى.'); return; } state.setCustom([...state.custom, t]); state.setId(t.id); }
+        else { if (state.custom.length >= 20) { setMessage('القائمة فيها ٢٠ مدينة مضافة. احذف واحدة لإضافة مدينة أخرى.'); return; } state.setCustom([t,...state.custom]); state.setId(t.id); }
         const picked = existing ?? t;
         setMatches([]); setQuery(''); setMessage(`تم اختيار ${townLabel(picked)} للمواقيت والقبلة.`);
     }
@@ -752,15 +820,21 @@ function TownPicker() {
     }
     return <>
         <div className="yr-form" style={{ borderStyle: 'solid' }}>
-            <label>الدولة<select value={country} onChange={e => setCountry(e.target.value)}>{countries.map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-            <label>المدينة<select disabled={!state.choiceReady} value={state.current.region === country && !state.current.id.startsWith('geo:') ? state.current.id : ''} onChange={e => { if (e.target.value) { state.setId(e.target.value); setMessage('تم اختيار ' + e.target.value + ' للمواقيت والقبلة.'); } }}>
+            <label>الدولة<select aria-label="الدولة" value={country} onChange={e=>{req.current?.abort();req.current=null;manualRequest.current++;manualAbort.current?.abort();setManualBusy(false);setManualError('');setManualLabel('');setManualLat('');setManualLon('');setBusy(false);setCountry(e.target.value);setFilter('');setDirPage(0);setMatches([]);setQuery('');setMessage('');}}>{countries.map(cc=><option key={cc} value={cc}>{countryName(cc)}</option>)}</select></label>
+            {(country==='SA'||country==='EG')&&<label>صفِّ المدن<input type="search" value={filter} onChange={e=>{setFilter(e.target.value);setDirPage(0);}} placeholder="اسم المدينة بالعربي أو بالإنجليزي"/></label>}
+            {(list.length>0||chosen||pinned.length>0)&&<label>المدينة<select aria-label="المدينة" disabled={!state.choiceReady} value={chosen?.id??''} onChange={e=>{const t=[...pinned,...paged].find(t=>t.id===e.target.value);if(t)pick(t);}}>
                 <option value="">اختر المدينة…</option>
-                {cities.filter(t => t.region === country).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
-            </select></label>
-            <Caption>اختار الدولة أولًا، وستظهر مدنها فقط. الحساب بأم القرى للسعودية، والهيئة المصرية لمصر.</Caption>
+                {pinned.length>0&&<optgroup label="مدنك المضافة">{pinned.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>}
+                {chosen&&![...pinned,...paged].some(t=>t.id===chosen.id)&&<option value={chosen.id}>{chosen.label}</option>}
+                {paged.map(t=><option key={t.id} value={t.id}>{t.label}{t.admin?' · '+t.admin:''}</option>)}
+            </select></label>}
+            {list.length>100&&<div className="yr-actions"><FileButton compact disabled={!dirPage} onClick={()=>setDirPage(p=>p-1)}>المدن السابقة</FileButton><Caption>{format(dirPage*100+1)}–{format(Math.min((dirPage+1)*100,list.length))} من {format(list.length)}</Caption><FileButton compact disabled={(dirPage+1)*100>=list.length} onClick={()=>setDirPage(p=>p+1)}>المدن التالية</FileButton></div>}
+            {dirStatus&&<p className="yr-copy" role="status">{dirStatus}{dirStatus.startsWith('تعذر')&&<> <FileButton compact onClick={()=>setDirRetry(n=>n+1)}>أعد المحاولة</FileButton></>}</p>}
+            {needle&&!list.length&&!dirStatus&&<Caption>لا توجد نتيجة في الدليل. استخدم البحث الإضافي بالأسفل لتهجئة أخرى.</Caption>}
+            <Caption>{country==='SA'||country==='EG'?<>دليل المدن والقرى من <TextLink href="https://download.geonames.org/export/dump/readme.txt">GeoNames</TextLink> (<TextLink href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</TextLink>). الحساب بأم القرى للسعودية، والهيئة المصرية لمصر.</>:'ابحث عن المدينة أدناه داخل الدولة التي اخترتها.'}</Caption>
         </div>
         {state.custom.length > 0 && <div className="yr-city" role="group" aria-label="مدنك المضافة">{state.custom.map(c => <FileButton key={c.id} variant="secondary" compact selected={state.current.id === c.id} disabled={!state.choiceReady} onClick={() => {state.setId(c.id);setMessage('');}}>{townLabel(c)}</FileButton>)}</div>}
-        <details className="yr-details"><summary>أضف مدينة أخرى</summary>
+        <details className="yr-details" key={country} open={country!=='SA'&&country!=='EG'?true:undefined}><summary>ابحث عن مدينة أخرى في {region}</summary>
             <div className="yr-form">
                 <label>اسم المدينة<input type="search" value={query} maxLength={100} placeholder="مثال: أبها أو الإسكندرية" onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !busy) void search(); }} /></label>
                 <FileButton variant="primary" disabled={busy} onClick={() => void search()}>{busy ? 'جارٍ البحث…' : 'ابحث عن المدينة'}</FileButton>
@@ -769,6 +843,13 @@ function TownPicker() {
                 <Caption>البحث يرسل اسم المدينة إلى <TextLink href="https://open-meteo.com/en/docs/geocoding-api">Open-Meteo</TextLink>. {state.message}</Caption>
             </div>
         </details>
+        <details className="yr-details" key={'manual-'+country}><summary>أضف مدينة يدويًا أو بالموقع</summary>
+            <div className="yr-form"><label>اسم المدينة الجديدة<input value={manualLabel} maxLength={60} onChange={e=>setManualLabel(e.target.value)} /></label>
+            <label>خط عرض المدينة<input dir="ltr" inputMode="decimal" value={manualLat} onChange={e=>{setManualLat(e.target.value);}} /></label>
+            <label>خط طول المدينة<input dir="ltr" inputMode="decimal" value={manualLon} onChange={e=>{setManualLon(e.target.value);}} /></label>
+            <div className="yr-actions"><FileButton disabled={manualBusy} onClick={locateManual}>املأ الإحداثيات من موقعي</FileButton><FileButton variant="primary" disabled={manualBusy||!state.ready||!state.choiceReady} onClick={()=>void saveManual()}>احفظ المدينة</FileButton></div>
+            {manualError&&<p role="alert" className="yr-copy">{manualError}</p>}
+            <Caption>تُحفظ في هذا المتصفح وتظهر أول القائمة. تُرسل الإحداثيات إلى خدمة المواقيت عند حساب أوقات الصلاة.</Caption></div></details>
         {message && <p role="status" className="yr-copy">{message}</p>}
     </>;
 }
@@ -1055,7 +1136,10 @@ function ThemeStudio() {
     </section>;
 }
 
-function LibraryHome(){return <div className="yr-card"><h2 className="yr-site-heading">العبادة والمكتبة</h2><div className="yr-actions">{[['/daily','الأذكار والملاحظات'],['/times','المواقيت'],['/qibla','القبلة'],['/books','الكتب والأدعية'],['/stories','قصص الأنبياء'],['/tawashih','التواشيح'],['/lessons','الخطب والدروس'],['/more','التلاوات والبودكاست']].map(([r,n])=><Link key={r} className="file-button" to={r}>{n}</Link>)}</div></div>;}
+function SectionLinks({title,items}:{title:string;items:[string,string][]}){return <div className="yr-card"><h2 className="yr-site-heading">{title}</h2><div className="yr-actions">{items.map(([r,n])=><Link key={r} className="file-button" to={r}>{n}</Link>)}</div></div>;}
+function LibraryHome(){return <SectionLinks title="المكتبة" items={[["/books","الكتب والأدعية"],["/stories","قصص الأنبياء"],["/tawashih","التواشيح"],["/lessons","الخطب والدروس"],["/more","البودكاست والمزيد"]]}/>;}
+function WorshipHome(){return <SectionLinks title="العبادة" items={[["/daily","الأذكار والمسبحة واليومية"],["/times","المواقيت والأذان"],["/qibla","اتجاه القبلة"],["/ramadan","رمضان"],["/notebook","المفكرة"],["/alarm","المنبّه"]]}/>;}
+
 
 function Ramadan() {
     const p = usePrayers(1000);
@@ -1415,6 +1499,7 @@ function Library({section}: {section:'books'|'tawashih'|'lessons'}) {
         {section==='lessons' && <>{lessons.map(l=><div className="yr-card" key={l.src}><strong>{l.name}</strong><audio dir="ltr" className="yr-direct-audio" controls preload="none" src={l.src}/></div>)}<details className="yr-details"><summary>مصدر الخطب</summary>{lessons.map(l=><Caption key={l.link}><TextLink href={l.link}>{l.name}</TextLink> · دار الإسلام</Caption>)}</details></>}
         </section>;
 }
+const bottomTabs=[['/','home','الرئيسية'],['/quran','book','المصحف'],['/radio','radio','الراديو'],['/reciters','headphones','القراء'],['/worship','mosque','العبادة'],['/library','library','المكتبة']] as const;
 const menuTabs = [['/','🏠','الرئيسية'],['/quran','📖','المصحف'],['/radio','📻','الراديو'],['/daily','📿','اليومية'],['/notebook','📝','المفكرة'],['/library','🕌','العبادة والمكتبة'],['/ramadan','🌙','رمضان'],['/themes','🎨','الثيمات'],['/times','🕌','المواقيت'],['/stories','📚','القصص'],['/more','♫','المزيد'],['/alarm','⏰','المنبه'],['/fm','📺','قنوات البث المباشر'],['/books','📚','الكتب والأدعية'],['/tawashih','🎤','التواشيح'],['/lessons','🎧','الخطب والدروس']];
 function CleanCard({onMsg}: {onMsg: (m: string) => void}) {
     const [confirm, setConfirm] = useState('');
@@ -1535,6 +1620,8 @@ const topPaths: Record<string,string> = {
  menu:'M4 6h16M4 12h16M4 18h16', pin:'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
  install:'M12 3v12m-4-4 4 4 4-4M5 17v4h14v-4', sun:'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
  moon:'M20 15A9 9 0 0 1 9 4 9 9 0 1 0 20 15Z', compass:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-5-4-2 6-6 2 2-6 6-2Z',
+ home:'m3 10 9-7 9 7v10h-6v-6H9v6H3Z', book:'M12 6v14m0-14c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z', radio:'M4 10h16v10H4Zm3 0 11-6M8 15h.1m3 0h.1m3-1h3m-3 3h3',
+ headphones:'M4 13v-2a8 8 0 1 1 16 0v2m-16 0h4v6H4zm12 0h4v6h-4z', mosque:'M3 20h18M6 20v-7h12v7M6 13c0-3 3-5 6-7 3 2 6 4 6 7m-6 3v4m6-7h3V6m-2 2h4M12 3v3', library:'M4 4h4v16H4zm4 0h4v16H8zm4 2 4-1 4 14-4 1Z',
  duaarrow:'m9 5 7 7-7 7', prev:'M19 6v12M15 5l-10 7 10 7V5Z', next:'M5 6v12m4-13 10 7-10 7V5Z', stop:'M6 6h12v12H6Z', play:'m9 5 11 7-11 7V5Z', pause:'M9 5v14m6-14v14', search:'M15 15l5 5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
  star:'m12 3 2.8 5.8 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.7l6.2-.9Z', notes:'M7 4h12v16H7V4ZM4 8h5M4 12h5m-5 4h5m2-7h5m-5 4h5', mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 1 0 6 0V6a3 3 0 0 0-3-3Zm-6 9a6 6 0 0 0 12 0m-6 6v3m-3 0h6', palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1-4 1.5 1.5 0 0 1 1.5-2H19a2 2 0 0 0 2-2 9 9 0 0 0-9-10ZM6 12h.1M9 7h.1m5 0h.1m3 4h.1'
 };
@@ -1543,33 +1630,51 @@ function IconAction({icon,label,href,onClick,caption}:{icon:string;label:string;
  const inside=<><Icon name={icon}/>{caption&&<span className="yr-icon-caption">{caption}</span>}<span className="yr-tip" aria-hidden="true">{label}</span></>;
  return href?<a className="yr-top-icon" href={href} aria-label={label}>{inside}</a>:<button type="button" className="yr-top-icon" onClick={onClick} aria-label={label}>{inside}</button>;
 }
-const looseArabic=(s:string)=>s.replace(/[اأإآٱ]/g,'');
-const searchVerses=verseTable.map((v,i)=>({v,i,key:normalize(v.text).replace(/\u0671/g,'ا').replace(/[\u06d6-\u06ed]/g,'').replace(/\s+/g,' ')}));
+const quranKey=(value:string)=>normalize(value).replace(/[ؤئ]/g,'ء').replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
+const looseArabic=(value:string)=>value.replace(/[اء]/g,'');
+const searchVerses=verseTable.map((v,i)=>{const key=quranKey(v.text);return {v,i,key,loose:looseArabic(key)};});
+function findAyat(key:string){
+    const phrase=key.replace(/^(?:ابحث(?: لي)? عن|دور(?: لي)? عل[يى]|ايه|الايه)\s+/,'');
+    const words=phrase.split(' ').filter(Boolean);if(!words.length)return [];
+    const loose=looseArabic(phrase);
+    const ids=phrase.match(/^(?:سوره )?(.+?)(?: ايه)? (\d{1,3})$/);
+    if(ids){const n=index.find(([id,nm])=>nm===ids[1]||String(id)===ids[1])?.[0];const pos=n?searchVerses[suraOffsets[n-1]+Number(ids[2])-1]:undefined;if(pos&&pos.v.sura===n&&Number(ids[2])===pos.v.aya)return [pos];}
+    const core=words.filter(w=>w.length>=2);
+    const ranked=searchVerses.flatMap(row=>{
+        const score=row.key===phrase?4:row.key.includes(phrase)?3:loose.trim().length>=3&&row.loose.includes(loose)?2:core.length>1&&core.every(w=>row.key.includes(w)||(looseArabic(w).length>=3&&row.loose.includes(looseArabic(w))))?1:0;
+        return score?[{row,score}]:[];
+    });
+    ranked.sort((a,b)=>b.score-a.score||a.row.key.length-b.row.key.length||a.row.i-b.row.i);
+    return ranked.slice(0,30).map(x=>x.row);
+}
 type VoiceSearch = {lang:string;continuous:boolean;interimResults:boolean;onresult:((e:{results:{transcript:string}[][]})=>void)|null;onerror:((e:{error:string})=>void)|null;onend:(()=>void)|null;start:()=>void;abort:()=>void};
 function SearchPage(){
  const [query,setQuery]=useState('');const [mode,setMode]=useState('all');const [voiceState,setVoiceState]=useState('');const [listening,setListening]=useState(false); const recog=useRef<VoiceSearch|null>(null);
  const Win=window as Window & {SpeechRecognition?:new()=>VoiceSearch;webkitSpeechRecognition?:new()=>VoiceSearch};const Speech=Win.SpeechRecognition??Win.webkitSpeechRecognition;
- const key=normalize(query).replace(/\u0671/g,'ا').replace(/[\u06d6-\u06ed]/g,'').replace(/\s+/g,' ').trim();
- const words=key.split(' ');const canSearch=key.length>=2;
- const ayat=canSearch&&mode!=='hadith'?searchVerses.filter(v=>words.every(w=>v.key.includes(w)||(looseArabic(w).length>=3&&looseArabic(v.key).includes(looseArabic(w))))).slice(0,30):[];
+ const searchField=useRef<HTMLInputElement>(null);
+ const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const useKeyboard=ios||!Speech;
+ const tip=ios?'اضغط ميكروفون لوحة مفاتيح الآيفون وقل كلمات من الآية بالعربي. لو مش ظاهر: الإعدادات ← عام ← لوحة المفاتيح ← تمكين الإملاء.':'استخدم ميكروفون لوحة المفاتيح لو متاح، أو اكتب جزءًا من الآية.';
+ const key=quranKey(query);const words=key.split(' ');const canSearch=key.length>=2;
+ const ayat=React.useMemo(()=>canSearch&&mode!=='hadith'?findAyat(key):[],[key,mode,canSearch]);
  const [custom]=useLocalState<CustomHadith[]>('yr-hadiths.v1',[]);
  const hs=canSearch&&mode!=='quran'?[...hadiths,...custom].filter(h=>words.every(w=>normalize(h.text+' '+h.title+' '+h.book).includes(w))).slice(0,30):[];
  useEffect(()=>()=>{if(recog.current){recog.current.onend=null;recog.current.onerror=null;recog.current.onresult=null;recog.current.abort();}},[]);
  function mic(){
   if(listening){recog.current?.abort();setListening(false);return;}
-  if(!Speech){setVoiceState('البحث بالصوت غير متاح هنا. اكتب كلمات البحث.');return;}
+  if(useKeyboard||!Speech){setMode('quran');searchField.current?.focus();setVoiceState(tip);return;}
+  setMode('quran');
   try{const a=new Speech();a.lang='ar';a.continuous=false;a.interimResults=false;recog.current=a;
    a.onresult=e=>{const text=e.results[0]?.[0]?.transcript?.trim();if(text){setQuery(text);setVoiceState('');}};
-   a.onerror=e=>{setVoiceState(e.error==='not-allowed'||e.error==='service-not-allowed'?'الميكروفون غير متاح أو لم يُسمح به. تقدر تكتب البحث.':'لم يتم التعرف على الكلام. جرّب مرة أخرى أو اكتب البحث.');setListening(false);};
+   a.onerror=e=>{setVoiceState(e.error==='not-allowed'||e.error==='service-not-allowed'?'لم يُسمح بميكروفون الموقع. '+tip:'لم يتم التعرف على الكلام. '+tip);setListening(false);};
    a.onend=()=>setListening(false);a.start();setVoiceState('');setListening(true);
-  }catch{setListening(false);setVoiceState('تعذر تشغيل الميكروفون. استخدم البحث بالكتابة.');}
+  }catch{setListening(false);setVoiceState('تعذر تشغيل ميكروفون الموقع. '+tip);}
  }
  return <section className="yr-search-page" aria-label="البحث في القرآن والحديث"><h2 className="yr-site-heading">البحث في القرآن والحديث</h2><div className="yr-form">
-   <label>آية أو حديث<input type="search" maxLength={150} placeholder="مثال: وبالوالدين إحسانا" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+   <label>آية أو حديث<input ref={searchField} type="search" lang="ar" maxLength={250} placeholder="مثال: وبالوالدين إحسانا" value={query} onChange={e=>setQuery(e.target.value)}/></label>
    <div className="yr-actions"><FileButton onClick={mic}><Icon name="mic"/> {listening?'أوقف الاستماع':'بحث بالصوت'}</FileButton><Link className="file-button" to="/radio?search">بحث المحطات والقراء</Link></div>
-   <Caption>البحث المكتوب داخل الموقع. عند ضغط الميكروفون قد يستخدم المتصفح خدمة صوتية خارجية ويطلب الإذن.</Caption>
-   {!Speech&&!voiceState&&<Caption>البحث بالصوت غير متاح في هذا المتصفح. البحث بالكتابة يعمل.</Caption>}
-   {(voiceState||listening)&&<p role="status">{voiceState||'جارٍ الاستماع…'}</p>}
+   <Caption>{useKeyboard?'تقدر تكتب جزءًا من الآية أو تمليه من ميكروفون لوحة المفاتيح.':'البحث المكتوب داخل الموقع. عند ضغط الميكروفون قد يستخدم المتصفح خدمة صوتية خارجية ويطلب الإذن.'}</Caption>
+   {(voiceState||listening)&&<p role="status" className="yr-copy">{voiceState||'جارٍ الاستماع…'}</p>}
    <div className="yr-actions">{[['all','الكل'],['quran','الآيات'],['hadith','الأحاديث']].map(([id,label])=><FileButton compact selected={mode===id} key={id} onClick={()=>setMode(id)}>{label}</FileButton>)}</div>
  </div>{mode!=='quran'&&<Caption>الأحاديث من المختارات الموجودة في التطبيق وملاحظات الحديث المضافة، وليست بحثًا في كل كتب الحديث.</Caption>}
  {canSearch&&!ayat.length&&!hs.length&&<p role="status">لا توجد نتائج. جرّب كلمات أقصر.</p>}
@@ -1617,11 +1722,12 @@ export function App() {
         apply(); const t = window.setInterval(apply, 60000); return () => clearInterval(t);
     }, [theme.auto, theme.mode, themeSaved.ready]);
     const [customTowns, setCustomTowns, townsSaved] = useLocalState<Town[]>('yr-cities.v1', []);
+    const [directoryTown, setDirectoryTown]=useLocalState<Town|null>('yr-directory-town.v1',null);
     const [townId, setTownId, townSaved] = useLocalState<string>('ray-city.v1', 'جدة');
     return <FileCard lang="ar" dir="rtl">
         <ThemeCtx.Provider value={{ theme, setTheme, ready: themeSaved.ready }}>
         <EditCtx.Provider value={edit}>
-        <TownCtx.Provider value={{custom: customTowns, setCustom: setCustomTowns, ready: townsSaved.ready, message: townsSaved.message, id: townId, setId: setTownId, choiceReady: townSaved.ready, choiceMessage: townSaved.message}}>
+        <TownCtx.Provider value={{custom: customTowns, setCustom: setCustomTowns, ready: townsSaved.ready, message: townsSaved.message, id: townId, setId: setTownId, directoryTown, setDirectoryTown, choiceReady: townSaved.ready, choiceMessage: townSaved.message}}>
         <AlarmCtx.Provider value={alarm}>
         <RadioCtx.Provider value={engine}>
         <PrayerRuntime engine={engine}>
@@ -1644,18 +1750,18 @@ export function App() {
                 <FileButton variant="secondary" compact selected={edit} onClick={() => setEdit(!edit)}>{edit ? 'إنهاء تعديلات الجهاز' : 'تعديلات جهازي'}</FileButton>
             </div>}
             {edit && <p className="yr-copy">لإضافة قناة افتح الراديو. للحديث والملاحظات افتح اليومية. الحفظ على هذا المتصفح فقط، ولا يغيّر نسخة الزوار.</p>}
-            <div className="yr-mediabar" role="region" aria-label="المشغّل المستمر" hidden={!engine.current}>
+            <div className="yr-mediabar" role="region" aria-label="المشغّل المستمر" hidden={!engine.playing}>
                 {engine.current && <>
                 <div className="yr-mediabar-head">
                     <span className="yr-eq" data-live={engine.playing || undefined} aria-hidden="true"><span /><span /><span /></span>
                     <Link className="yr-mediabar-name" to={engine.showVideo ? '/fm' : '/radio'}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
-                    {path !== '/radio' && path !== '/fm' && <FileButton compact variant="ghost" onClick={() => engine.playing || engine.status === 'loading' ? engine.stop() : engine.current && engine.start(engine.current, engine.source)}>{engine.playing || engine.status === 'loading' ? 'إيقاف' : 'تشغيل'}</FileButton>}
+                    <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
                 </div>
                 {engine.showVideo && path !== '/radio' && path !== '/fm' && <Caption>الفيديو مستمر في الخلفية. اضغط الاسم للعودة للمشاهدة.</Caption>}
                 </>}
                 <audio dir="ltr" ref={engine.audio} controls preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()} />
             </div>
-            <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{menuTabs.slice(0,3).map(([to,icon,n])=><NavLink to={to} key={to}><span aria-hidden="true">{icon}</span>{n}</NavLink>)}<Link className="yr-ref-quick" to="/radio"><Icon name="play"/>افتح التشغيل</Link></nav>
+            <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{bottomTabs.map(([to,icon,n])=><NavLink end={to==='/'} to={to} key={to}><Icon name={icon}/><span>{n}</span></NavLink>)}</nav>
             {alarm.ring&&<div className="yr-alarm-ring" role="alert"><strong>⏰ {alarm.ring.label}</strong><FileButton onClick={()=>alarm.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>alarm.dismiss(true)}>غفوة ٥ دقائق</FileButton></div>}
             <Routes>
                 <Route path="/" element={<Home />} />
@@ -1669,6 +1775,8 @@ export function App() {
                 <Route path="/stories" element={<Stories />} />
                 <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
                 <Route path="/library" element={<LibraryHome/>} />
+                <Route path="/worship" element={<WorshipHome/>} />
+                <Route path="/reciters" element={<Recitations/>} />
                 <Route path="/ramadan" element={<Ramadan/>} />
                 <Route path="/themes" element={<ThemeStudio/>} />
                 <Route path="/books" element={<Library section="books"/>} />
@@ -1687,4 +1795,4 @@ export function App() {
         </EditCtx.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-                                   }
+        }
