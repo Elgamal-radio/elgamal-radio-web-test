@@ -410,3 +410,17 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-site-frame .yr-ref-nav>a span{white-space:nowrap;font-size:clamp(10px,2.85vw,13px);}
 .yr-site-frame .yr-ref-nav>a svg{width:clamp(16px,5vw,21px);height:clamp(16px,5vw,21px);}
 .yr-app>.yr-mediabar:not([hidden]){position:fixed;z-index:6;inset-inline:0;width:min(calc(100% - 20px),680px);margin-inline:auto;bottom:calc(65px + env(safe-area-inset-bottom));}
+.yr-media-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-block:10px 16px;}
+@media(min-width:630px){.yr-media-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:950px){.yr-media-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.yr-media-tile{position:relative;display:grid;gap:8px;grid-template-rows:61px 1fr auto;justify-items:center;align-items:center;min-width:0;padding:13px 7px 8px;border:1px solid var(--yr-border);border-radius:15px;background:var(--yr-card);text-align:center;isolation:isolate;}
+.yr-media-tile strong{line-height:1.4;overflow-wrap:anywhere;font-size:clamp(.85rem,3.4vw,1rem);}
+.yr-media-tile .file-button{width:100%;min-height:44px;justify-content:center;}
+.yr-tile-medal{position:relative;display:grid;place-items:center;border-radius:50%;background:var(--yr-accent-soft);color:var(--yr-accent);border:1px solid var(--yr-accent);width:61px;height:61px;overflow:hidden;}
+.yr-tile-medal svg{width:27px;height:27px}.yr-tile-medal img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 37%;}
+.yr-tile-star{position:absolute;z-index:1;inset-block-start:5px;inset-inline-end:5px;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--yr-border);background:var(--yr-input);color:var(--yr-accent);cursor:pointer;}
+.yr-tile-star svg{width:17px;height:17px}.yr-tile-star[aria-pressed=true] svg{fill:currentColor;}
+.yr-sura-dialog{width:min(96vw,520px);max-height:80dvh;inset:0;margin:auto;}.yr-sura-dialog .yr-city-panel{max-height:75dvh;overflow:auto;}.yr-sura-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px;}
+.yr-app .yr-quick-pills{display:flex;flex-wrap:nowrap;gap:7px;overflow-x:auto;padding:4px 2px 5px;scrollbar-width:thin;scrollbar-color:var(--yr-border) transparent;}
+.yr-app .yr-quick-pill{flex:0 0 auto;min-height:44px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;}
+.yr-quick-pill svg{width:17px;height:17px;}
