@@ -470,3 +470,9 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-od-seek input,.yr-od-volume input{width:100%;accent-color:var(--yr-accent)}
 .yr-od-controls{display:flex;gap:7px;justify-content:center;flex-wrap:wrap}
 .yr-od-volume{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:center}
+.yr-senior-script{font-size:1.25rem;line-height:2.3;background:var(--yr-card);border:1px solid var(--yr-border);border-radius:14px;padding:16px;text-align:justify}
+.yr-zoom-value{min-width:70px;text-align:center;font-weight:800;color:var(--yr-accent);align-self:center}
+.yr-kids-script{display:grid;gap:8px;background:var(--yr-card);border-radius:14px;padding:12px}
+.yr-kids-aya{font:inherit;font-size:1.3rem;line-height:2;text-align:start;background:var(--yr-input);border:1px solid var(--yr-border);border-radius:10px;padding:12px;color:var(--yr-text);cursor:pointer}
+.yr-kids-aya[data-current]{border-color:var(--yr-accent);background:var(--yr-accent-soft)}
+.yr-app[data-fontscale=big]{zoom:1.18}.yr-app[data-fontscale=huge]{zoom:1.36}
