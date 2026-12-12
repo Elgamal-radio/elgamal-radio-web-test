@@ -103,7 +103,7 @@ function useRadioEngine() {
         setCurrent(ch); setSource(kind); setShowVideo(isVideo); setError(''); setStatus('loading');
         if (media.getAttribute('src') !== url || media.error || status === 'failed') { media.pause(); media.src = url; }
         media.muted = false;
-        media.playbackRate = kind === 'recording' ? speed : 1;
+        media.playbackRate = (kind === 'recording' || ch.isRecording) ? speed : 1;
         connectTimer.current = window.setTimeout(() => { connectTimer.current=null;if (id===attempt.current&&intended.current){if(live)reconnect(media);else fail('التسجيل لم يبدأ. اضغط تشغيل للمحاولة مرة أخرى.');} }, 12000);
         // Call play in the same real tap, not after an await or a React effect.
         void media.play().catch(e => { if(id!==attempt.current||e.name==='AbortError')return;if(e.name==='NotAllowedError'){fail('المتصفح لم يسمح بالتشغيل. اضغط تشغيل للمحاولة مرة أخرى.');return;}if(live){clearConnect();reconnect(media);}else fail('تعذر تشغيل التسجيل. جرّب مرة أخرى.'); });
@@ -152,7 +152,6 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
     const [onlyFavorites, setOnlyFavorites] = useState(() => location.hash.endsWith('?favorites'));
     useEffect(()=>{const update=()=>{setOnlyFavorites(location.hash.endsWith('?favorites'));if(location.hash.endsWith('?search'))requestAnimationFrame(()=>document.getElementById('radio-search')?.focus());};update();addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
     const [query, setQuery] = useState('');
-    const stationPanel=useRef<HTMLDialogElement>(null);
     const [station,setStation]=useState<Channel|null>(null);
     const [family,setFamily]=useState('all');
     const [bundles, setBundles, bundlesSaved] = useLocalState<{ id: string; name: string; ids: string[] }[]>('yr-bundles.v1', []);
@@ -194,7 +193,7 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
     const { current, source, status, error, showVideo, playing, playback, speed, sleepMin } = engine;
 
     function pick(ch: Channel) {
-        if(ch.hls){setStation(ch);stationPanel.current?.showModal();return;}
+        if(ch.hls){setStation(ch);requestAnimationFrame(()=>document.getElementById('station-page')?.scrollIntoView({block:'center',behavior:'instant'}));return;}
         if (current?.id === ch.id && source !== 'recording' && (status === 'loading' || playing)) engine.stop();
         else { engine.start(ch, ch.audioUrl && playback === 'audio-only' ? 'audio-only' : 'live'); playerCard.current?.scrollIntoView({block: 'center', behavior: 'instant'}); }
     }
@@ -230,15 +229,14 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
         if (editingId === id) { setEditingId(null); setForm({ name: '', url: '', detail: '' }); }
         setPendingDelete(null);
     }
-    function choose(ch:Channel,src:PlaySource){stationPanel.current?.close();engine.setPlayback(src==='audio-only'?'audio-only':'live');engine.start(ch,src);}
+    function choose(ch:Channel,src:PlaySource){setStation(null);engine.setPlayback(src==='audio-only'?'audio-only':'live');engine.start(ch,src);}
     return <>
-        <dialog ref={stationPanel} className="yr-menu yr-station-panel" aria-label="خيارات القناة">{station&&<><h2 className="yr-site-heading">قناة البث المباشر</h2><p>{station.name}</p><div className="yr-actions">
+        {station&&<section id="station-page" className="yr-card yr-station-page" aria-label="صفحة القناة"><div className="yr-side-head"><div><h2 className="yr-site-heading">قناة البث المباشر</h2><p className="yr-copy">{station.name}</p></div><FileButton compact variant="ghost" aria-label="إغلاق صفحة القناة" onClick={()=>setStation(null)}>✕</FileButton></div><div className="yr-actions">
             {station.audioUrl&&<FileButton variant="primary" onClick={()=>choose(station,'audio-only')}>صوت فقط</FileButton>}
             {station.audioLabel&&<Caption>هذا بث إذاعي مستقل، وليس صوت الفيديو نفسه.</Caption>}
             <FileButton onClick={()=>choose(station,'live')}>مشاهدة مباشرة · فيديو</FileButton>
-            {current?.id===station.id&&(playing||status==='loading'||status==='reconnecting')&&<FileButton onClick={()=>{engine.stop();stationPanel.current?.close();}}>إيقاف التشغيل</FileButton>}
-            <FileButton variant="ghost" onClick={()=>stationPanel.current?.close()}>إغلاق</FileButton>
-        </div></>}</dialog>
+            {current?.id===station.id&&(playing||status==='loading'||status==='reconnecting')&&<FileButton onClick={()=>{engine.stop();setStation(null);}}>إيقاف التشغيل</FileButton>}
+        </div></section>}
         <p className="yr-copy">إذاعتا القرآن من مصر والسعودية، وقناة السنة النبوية، وتلاوات القرّاء. للمحطات المرئية اختر فيديو أو صوت فقط.</p>
         <div className="yr-actions">
             <FileButton variant="secondary" compact selected={car} onClick={() => { if (carSaved.ready) setCar(!car); }}>وضع السيارة</FileButton>
@@ -1813,6 +1811,35 @@ function PrayerRuntime({engine,children}:React.PropsWithChildren<{engine:ReturnT
 }
 type IslandPrefs={side:'left'|'center'|'right';edge:'top'|'bottom';meter:boolean;controls:boolean;name:boolean;dua:boolean};
 const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:true,name:true,dua:true};
+const clock=(v:number)=>{v=Math.max(0,Math.floor(v||0));return Math.floor(v/60)+':'+String(v%60).padStart(2,'0');};
+function OnDemandBar({engine}:{engine:ReturnType<typeof useRadioEngine>}){
+    const [favorites,setFavorites]=useLocalState<string[]>('yr-favorite-channels.v1',[]);
+    const [pos,setPos]=useState(0),[dur,setDur]=useState(0),[vol,setVol]=useState(1);
+    const speeds=[.75,1,1.25,1.5,2];
+    useEffect(()=>{
+        const el=engine.audio.current;if(!el)return;
+        const u=()=>{setPos(el.currentTime||0);setDur(Number.isFinite(el.duration)?el.duration:0);setVol(el.volume);};
+        u();el.addEventListener('timeupdate',u);el.addEventListener('durationchange',u);el.addEventListener('volumechange',u);
+        const t=window.setInterval(u,1000);
+        return()=>{el.removeEventListener('timeupdate',u);el.removeEventListener('durationchange',u);el.removeEventListener('volumechange',u);window.clearInterval(t);};
+    },[engine.current?.id,engine.source]);
+    const el=engine.audio.current;
+    function skip(d:number){if(el)el.currentTime=Math.min(Math.max(0,el.currentTime+d),dur||Infinity);}
+    const ch=engine.current;
+    const fav=ch?favorites.includes(ch.id):false;
+    function toggleFav(){if(!ch)return;setFavorites(fav?favorites.filter(x=>x!==ch.id):[...favorites,ch.id]);}
+    return <section className="yr-od-player" aria-label="مشغّل التسجيل">
+        <div className="yr-od-wave" data-live={engine.playing||undefined} aria-hidden="true">{Array.from({length:24},(_,i)=><span key={i}/>)}</div>
+        <div className="yr-od-seek"><bdi>{clock(pos)}</bdi><input dir="ltr" type="range" min={0} max={Math.max(1,dur)} step={.5} value={Math.min(pos,Math.max(1,dur))} onChange={e=>{if(el)el.currentTime=Number(e.target.value);}} aria-label="شريط التقديم"/><bdi>{dur?clock(dur):'--:--'}</bdi></div>
+        <div className="yr-od-controls">
+            <FileButton compact variant="ghost" onClick={()=>skip(15)} aria-label="تقديم ١٥ ثانية">⏩ ١٥</FileButton>
+            <FileButton compact variant="ghost" onClick={()=>skip(-15)} aria-label="ترجيع ١٥ ثانية">١٥ ⏪</FileButton>
+            <FileButton compact onClick={()=>{const i=speeds.indexOf(engine.speed);const n=speeds[(i+1)%speeds.length];engine.setSpeed(n);if(el)el.playbackRate=n;}} aria-label="سرعة التشغيل">{engine.speed}x</FileButton>
+            <FileButton compact selected={fav} onClick={toggleFav} aria-label="المفضلة">{fav?'★':'☆'}</FileButton>
+        </div>
+        <div className="yr-od-volume"><span aria-hidden="true">🔊</span><input dir="ltr" type="range" min={0} max={1} step={.05} value={vol} onChange={e=>{if(el)el.volume=Number(e.target.value);}} aria-label="مستوى الصوت"/></div>
+    </section>;
+}
 function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:string}){
     const [saved,save,storage]=useLocalState<IslandPrefs>('yr-island.v1',baseIsland);
     const prefs={...baseIsland,...saved};
@@ -1840,7 +1867,8 @@ function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:str
         {pinned&&<Link className="yr-island-dua" to="/duas">{pinned.text}</Link>}
         {prefs.name&&engine.showVideo&&path!=='/radio'&&path!=='/fm'&&<Caption>اضغط اسم البث للعودة للمشاهدة.</Caption>}
       </>}
-      <audio dir="ltr" ref={engine.audio} controls={prefs.controls} preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo||!prefs.controls} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()}/>
+      {engine.current&&!engine.showVideo&&(engine.source==='recording'||engine.current.isRecording)&&<OnDemandBar engine={engine}/>}
+      <audio dir="ltr" ref={engine.audio} controls={prefs.controls} preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo||!prefs.controls||engine.source==='recording'||engine.current?.isRecording} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()}/>
       </div>
       {active&&<button type="button" className="yr-island-recall" data-side={prefs.side} data-edge={prefs.edge} aria-label={collapsed?'إظهار الجزيرة':'إخفاء الجزيرة'} aria-expanded={!collapsed} title={collapsed?(engine.current?.name??'إظهار الجزيرة'):'إخفاء الجزيرة'} onClick={()=>collapse(!collapsed)}><bdi dir="ltr">{collapsed?(prefs.side==='left'?'›':prefs.side==='right'?'‹':prefs.edge==='top'?'⌄':'⌃'):'×'}</bdi></button>}
       {!active&&pinned&&<aside className="yr-dua-idle" data-side={prefs.side} data-edge={prefs.edge}><FileButton compact onClick={()=>showPinned(!pinnedShown)} aria-expanded={pinnedShown}>دعائي ▾</FileButton>{pinnedShown&&<Link to="/duas">{pinned.text}</Link>}</aside>}
@@ -1944,4 +1972,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-        }
+            }
