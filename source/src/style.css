@@ -460,3 +460,4 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-island-recall:focus-visible{outline:2px solid var(--yr-accent);outline-offset:3px}
 .yr-topbar.yr-ref-top{padding-inline:46px}
 .yr-app:has(.yr-island-recall[data-edge=bottom]) .yr-topbar.yr-ref-top,.yr-app:not(:has(.yr-island-recall)) .yr-topbar.yr-ref-top{padding-inline:0}
+.yr-dir-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px}.yr-dir-tile{display:grid;gap:5px;background:var(--yr-input);border:1px solid var(--yr-border);border-radius:12px;padding:10px}.yr-dir-tile strong{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.yr-dir-tile small{color:var(--yr-text-2)}.yr-dir-icon{width:34px;height:34px;border-radius:9px;object-fit:cover}.yr-dir-letter{display:grid;place-items:center;font-size:22px;background:var(--yr-accent-soft)}
