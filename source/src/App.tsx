@@ -1583,7 +1583,7 @@ function Inshad(){
     useEffect(()=>{if(active)document.querySelector('.yr-inshad-frame')?.scrollIntoView({block:'nearest'});},[active]);
     return <div className="yr-card"><p className="yr-copy">اسمع عيّنات داخل الصفحة من مشغّل Apple Music. المعاينة قصيرة من غير تسجيل دخول، والتشغيل الكامل يتوقف على الاشتراك وتوفّر التسجيل في بلدك. فتح المشغّل يوقف الراديو الجاري.</p>
       {inshadPicks.map(x=><div className="yr-inshad-row" key={x.src}><span><strong>{x.name}</strong><br/><small>{x.title}</small></span><FileButton compact selected={active===x} onClick={()=>{if(active===x){setActive(null);return;}e.stopFully();setActive(x);}}>{active===x?'اقفل المشغّل':'افتح المعاينة'}</FileButton></div>)}
-      {active&&<iframe className="yr-inshad-frame" title={'معاينة '+active.name} src={active.src} allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation"/>}
+      {active&&<div className="yr-inshad-shell"><iframe className="yr-inshad-frame" title={'معاينة '+active.name} src={active.src} allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation"/><Caption>المشغّل والمعاينة من Apple Music</Caption></div>}
       <details className="yr-details"><summary>أرشيف إذاعة القرآن الكريم المصرية</summary><div className="yr-actions"><ButtonLink href="https://misrquran.gov.eg/audio-details/17632b62-3c1c-43be-802f-1a0d0c9b74f2">نصر الدين طوبار: يا من له في يثرب روضات</ButtonLink><ButtonLink href="https://misrquran.gov.eg/audio-details/df27fd8f-e0d1-4532-834b-088827821ed7">يا إلهي لبيك</ButtonLink></div></details>
     </div>;
 }
@@ -1691,7 +1691,7 @@ function SideMenu({close}: {close: () => void}) {
             <a className="yr-side-tile" style={{background:'rgba(251,191,36,.12)'}} href="#/daily?faith" onClick={close}>🌙 يومي الإيماني</a>
             <a className="yr-side-tile" style={{background:'rgba(94,234,212,.12)'}} href="#/radio?search" onClick={close}>🔍 بحث القنوات</a>
             <button type="button" className="yr-side-tile" style={{background:'rgba(56,189,248,.12)'}} onClick={() => { setQrOpen(!qrOpen); setQrErr(false); }}>📱 كود QR</button>
-            <button type="button" className="yr-side-tile" style={{background:'rgba(251,191,36,.12)'}} onClick={() => { close(); dispatchEvent(new CustomEvent('yr-open-dua')); }}>🏝 الجزيرة والأذكار</button>
+            <button type="button" className="yr-side-tile" style={{background:'rgba(251,191,36,.12)'}} onClick={() => { close(); dispatchEvent(new CustomEvent('yr-open-dua')); }}>بطاقة الدعاء</button>
             <button type="button" className="yr-side-tile" style={{background:'rgba(167,139,250,.12)'}} onClick={() => { setCar(!car); setMsg(car ? 'أُوقف وضع السيارة.' : 'وضع السيارة يعمل: أزرار أكبر في صفحة الراديو.'); }}>🚗 السيارة {car ? '· يعمل' : ''}</button>
             <button type="button" className="yr-side-tile" style={{background:'rgba(148,163,184,.14)'}} onClick={() => { setDesk(!desk); dispatchEvent(new CustomEvent('yr-desk-toggled')); setMsg(desk ? 'أُوقف وضع المكتب.' : 'وضع المكتب يعمل: عرض أوسع يناسب الشاشات الكبيرة.'); }}>🖥 المكتب {desk ? '· يعمل' : ''}</button>
             <a className="yr-side-tile" style={{background:'rgba(52,211,153,.12)'}} href="#/radio?bundles" onClick={close}>➕ باقات محطات</a>
@@ -1703,6 +1703,7 @@ function SideMenu({close}: {close: () => void}) {
         <button type="button" className="yr-side-item" onClick={() => setStatsOpen(!statsOpen)}><span>📊 إحصائياتي</span></button>
         {statsOpen && <div className="yr-side-card"><Caption>المفضلة: {format(favorites.length)} · محطات مضافة: {format(custom.length)} · ملاحظات: {format(notes.length + weekCount)} · الختمة: {format(readSurahs.length)} من ١١٤ سورة. تُحفظ كلها على جهازك فقط.</Caption></div>}
         <p className="yr-side-group">⚙ الإعدادات</p>
+        <button type="button" className="yr-side-item" onClick={()=>{close();dispatchEvent(new Event('yr-island-settings'));}}><span>⚙ إعدادات الجزيرة</span></button>
         {item('/themes', '🎨', 'استوديو الثيمات')}
         <button type="button" className="yr-side-item" onClick={() => setMsg('لتثبيت التطبيق على آيفون: من Safari اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية». على أندرويد: قائمة المتصفح ثم «تثبيت التطبيق».')}><span>📲 تثبيت التطبيق على الشاشة الرئيسية</span></button>
         {item('/radio', '➕', 'إضافة قناة جديدة')}
@@ -1797,7 +1798,6 @@ function LayoutTop() {
       <IconAction icon="install" label="تثبيت التطبيق" onClick={()=>installPanel.current?.showModal()}/>
       <IconAction icon="star" label="المفضلة" href="#/radio?favorites"/>
       <IconAction icon="notes" label="ملاحظاتي" href="#/notebook"/>
-      <IconAction icon="headphones" label="إعدادات الجزيرة" onClick={()=>dispatchEvent(new Event('yr-island-settings'))}/>
     </div><dialog ref={installPanel} className="yr-menu yr-city-dialog" aria-label="تثبيت التطبيق"><div className="yr-city-panel"><div className="yr-side-head"><strong>تثبيت التطبيق</strong><FileButton compact variant="ghost" onClick={()=>installPanel.current?.close()}>✕</FileButton></div><p className="yr-copy">على آيفون: من Safari اضغط زر المشاركة (مربع بسهم) ثم «إضافة إلى الشاشة الرئيسية». على أندرويد: من قائمة المتصفح اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</p></div></dialog><dialog ref={panel} className="yr-menu yr-side-dialog" aria-label="القائمة"><SideMenu close={()=>panel.current?.close()}/><div className="yr-actions" style={{padding:8}}><FileButton onClick={()=>{if(ready)setTheme({...theme,mode:theme.mode==='dark'?'light':'dark'});}}>{theme.mode==='dark'?'☀ نهاري':'☾ ليلي'}</FileButton><FileButton onClick={()=>panel.current?.close()}>اقفل القائمة</FileButton></div></dialog><dialog ref={cityPanel} className="yr-menu yr-city-dialog" aria-label="اختيار الدولة والمدينة"><div className="yr-city-panel"><div className="yr-side-head"><strong>اختر الدولة والمدينة</strong><FileButton compact variant="ghost" onClick={()=>cityPanel.current?.close()}>✕</FileButton></div><TownPicker/><div className="yr-actions"><Link className="file-button" to="/times" onClick={()=>cityPanel.current?.close()}>افتح المواقيت والقبلة</Link></div></div></dialog></>;
 }
 function PrayerRuntime({engine,children}:React.PropsWithChildren<{engine:ReturnType<typeof useRadioEngine>}>) {
@@ -1809,7 +1809,9 @@ const baseIsland:IslandPrefs={side:'center',edge:'bottom',meter:true,controls:tr
 function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:string}){
     const [saved,save,storage]=useLocalState<IslandPrefs>('yr-island.v1',baseIsland);
     const prefs={...baseIsland,...saved};
-    const [collapsed,collapse]=useState(false);
+    const [expandedPath,setExpandedPath]=useState<string|null>(null);
+    const collapsed=expandedPath!==path;
+    const collapse=(hide:boolean)=>setExpandedPath(hide?null:path);
     const [duas]=useContext(DuaPrefsContext)!;
     const pinned=prefs.dua&&duas.items.find(x=>x.id===duas.pin);
     const [pinnedShown,showPinned]=useState(false);
@@ -1817,7 +1819,7 @@ function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:str
     const active=engine.playing||engine.status==='reconnecting';
     const set=(patch:Partial<IslandPrefs>)=>save({...prefs,...patch});
     useEffect(()=>{const open=()=>dlg.current?.showModal();addEventListener('yr-island-settings',open);return()=>removeEventListener('yr-island-settings',open);},[]);
-    useEffect(()=>{if(!active)collapse(false);},[active]);
+    useEffect(()=>{setExpandedPath(null);},[path,engine.current?.id,active]);
     return <>
       <div className="yr-mediabar" data-side={prefs.side} data-edge={prefs.edge} role="region" aria-label="المشغّل المستمر" hidden={!active||collapsed}>
       {engine.current&&<>
@@ -1833,7 +1835,7 @@ function Island({engine,path}:{engine:ReturnType<typeof useRadioEngine>;path:str
       </>}
       <audio dir="ltr" ref={engine.audio} controls={prefs.controls} preload="none" aria-label="مشغّل الصوت" hidden={engine.showVideo||!prefs.controls} className="yr-mediabar-audio" {...engine.playerEvents<HTMLAudioElement>()}/>
       </div>
-      {active&&collapsed&&<button type="button" className="file-button yr-island-recall" data-side={prefs.side} data-edge={prefs.edge} aria-label="إظهار الجزيرة" onClick={()=>collapse(false)}>{prefs.edge==='top'?'⌄':'⌃'} 🎧</button>}
+      {active&&<button type="button" className="yr-island-recall" data-side={prefs.side} data-edge={prefs.edge} aria-label={collapsed?'إظهار الجزيرة':'إخفاء الجزيرة'} aria-expanded={!collapsed} title={collapsed?(engine.current?.name??'إظهار الجزيرة'):'إخفاء الجزيرة'} onClick={()=>collapse(!collapsed)}><bdi dir="ltr">{collapsed?(prefs.side==='left'?'›':prefs.side==='right'?'‹':prefs.edge==='top'?'⌄':'⌃'):'×'}</bdi></button>}
       {!active&&pinned&&<aside className="yr-dua-idle" data-side={prefs.side} data-edge={prefs.edge}><FileButton compact onClick={()=>showPinned(!pinnedShown)} aria-expanded={pinnedShown}>دعائي ▾</FileButton>{pinnedShown&&<Link to="/duas">{pinned.text}</Link>}</aside>}
       <dialog className="yr-menu yr-island-dialog" aria-label="إعدادات الجزيرة" ref={dlg}><div className="yr-dialog-inner">
         <div className="yr-side-head"><strong>⚙ إعدادات الجزيرة</strong><FileButton compact variant="ghost" aria-label="إغلاق الإعدادات" onClick={()=>dlg.current?.close()}>✕</FileButton></div>
@@ -1935,4 +1937,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-                                                       }
+        }
