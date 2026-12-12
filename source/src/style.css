@@ -424,3 +424,23 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-app .yr-quick-pills{display:flex;flex-wrap:nowrap;gap:7px;overflow-x:auto;padding:4px 2px 5px;scrollbar-width:thin;scrollbar-color:var(--yr-border) transparent;}
 .yr-app .yr-quick-pill{flex:0 0 auto;min-height:44px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;}
 .yr-quick-pill svg{width:17px;height:17px;}
+.yr-site-frame .yr-menu.yr-note-dialog,.yr-site-frame .yr-menu.yr-island-dialog{box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(calc(100% - 32px),470px);max-width:none;max-height:85vh;max-height:85dvh;padding:14px;border-color:var(--yr-accent);overflow:auto}
+.yr-menu .yr-dialog-inner{display:grid;gap:12px;margin:0}
+.yr-menu .yr-dialog-inner .yr-side-head,.yr-menu .yr-dialog-inner .yr-actions{display:flex;margin:0;gap:8px}
+.yr-note-dialog .yr-story-label input{width:100%;min-width:0;color:var(--yr-text);background:var(--yr-input);border:1px solid var(--yr-border);border-radius:8px;padding:9px;font:inherit;color-scheme:dark}
+.yr-app[data-theme=light] .yr-note-dialog .yr-story-label input{color-scheme:light}
+.yr-app>.yr-mediabar[data-edge=top],.yr-island-recall[data-edge=top]{bottom:auto;top:calc(8px + env(safe-area-inset-top));z-index:61}
+.yr-app>.yr-mediabar[data-side=left],.yr-app>.yr-mediabar[data-side=right]{width:min(calc(100% - 20px),355px);margin:0;inset-inline:auto}
+.yr-app>.yr-mediabar[data-side=left],.yr-island-recall[data-side=left]{left:max(10px,env(safe-area-inset-left))}
+.yr-app>.yr-mediabar[data-side=right],.yr-island-recall[data-side=right]{right:max(10px,env(safe-area-inset-right))}
+.yr-island-recall{position:fixed;bottom:calc(66px + env(safe-area-inset-bottom));z-index:60;color:var(--yr-text);background:var(--yr-card);border-color:var(--yr-accent)}
+.yr-island-recall[data-side=center]{left:50%;transform:translateX(-50%)}
+.yr-island-options{border:1px solid var(--yr-border);border-radius:10px;margin:0;padding:9px;display:flex;gap:7px;flex-wrap:wrap}
+.yr-island-options legend{color:var(--yr-accent);padding-inline:6px}
+.yr-island-display{display:grid}
+.yr-mediabar-audio[hidden]{display:none}
+.yr-note-dialog .yr-dialog-inner,.yr-island-dialog .yr-dialog-inner{gap:8px}
+.yr-dialog-inner .yr-story-label,.yr-dialog-inner .yr-copy{margin:0}
+.yr-dialog-inner .yr-side-head{padding:0 0 4px}
+.yr-island-options .yr-check{min-height:38px;padding-block:5px}
+.yr-note-dialog .yr-dialog-inner .file-button[data-variant=primary]{background:var(--yr-accent);color:var(--yr-bg)}
