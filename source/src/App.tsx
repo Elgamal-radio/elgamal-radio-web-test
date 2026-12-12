@@ -6,6 +6,7 @@ import {readerVoices} from './reciterCatalog';
 import {hadiths} from './hadith';
 import {storyEpisodes} from './storyEpisodes';
 import {countryCodes} from './countryCodes';
+import {mediaCatalog} from './mediaCatalog';
 import {channels as baseChannels, adhkar, Channel} from './radio';
 import {compassHeading, CompassEvent, kaba, norm, qibla} from './compass';
 import banner from './photos/cover.jpg';
@@ -20,7 +21,7 @@ const EditCtx = createContext(false);
 
 /* ---------------- الراديو ---------------- */
 
-type EngineStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'failed';
+type EngineStatus = 'idle' | 'loading' | 'playing' | 'reconnecting' | 'paused' | 'failed';
 type PlaySource = 'live' | 'recording' | 'audio-only';
 function useRadioEngine() {
     const audio = useRef<HTMLAudioElement>(null);
@@ -38,30 +39,60 @@ function useRadioEngine() {
     const sleepTimer = useRef<number | null>(null);
     const connectTimer = useRef<number | null>(null);
     const attempt = useRef(0);
+    const retry = useRef(0);
+    const intended = useRef(false);
+    const playbackTarget = useRef<{url:string;live:boolean;alternates:string[]}|null>(null);
+    const goodSince=useRef(0);
     const playing = status === 'playing';
     function clearConnect() { if (connectTimer.current !== null) { window.clearTimeout(connectTimer.current); connectTimer.current = null; } }
     useEffect(() => () => { if (sleepTimer.current !== null) window.clearTimeout(sleepTimer.current); clearConnect(); }, []);
-    function stop() { attempt.current++; clearConnect(); player.current?.pause(); setStatus('paused'); }
+    function stop() { intended.current=false;attempt.current++; clearConnect(); player.current?.pause(); setStatus('paused'); }
     function pauseForAdhan() {
         const media=player.current;
         if(!media||media.paused)return null;
         stop(); const token=attempt.current;
-        return () => { if(attempt.current===token&&player.current===media&&media.paused) void media.play().catch(()=>{}); };
+        return () => { if(attempt.current===token&&player.current===media&&media.paused){intended.current=true;void media.play().catch(()=>{intended.current=false;});} };
     }
     function stopFully(){stop();const media=player.current;player.current=null;if(media){media.removeAttribute('src');media.load();}if(sleepTimer.current!==null){clearTimeout(sleepTimer.current);sleepTimer.current=null;}setSleepMin(null);setError('');setShowVideo(false);setStatus('idle');}
     function clear() { stopFully(); setCurrent(null); setShowVideo(false); }
     function fail(msg: string) { stop(); setStatus('failed'); setError(msg); }
+    function reconnect(media:HTMLMediaElement,{grace=false}:{grace?:boolean}={}){
+        const target=playbackTarget.current;
+        if(media!==player.current||!intended.current||!target?.live||connectTimer.current!==null)return;
+        if(goodSince.current&&Date.now()-goodSince.current>20000)retry.current=0;
+        if(retry.current>=3){fail('انقطع البث. جرّب صوت فقط أو شغّل المحطة مرة أخرى.');return;}
+        const id=attempt.current;
+        setStatus('reconnecting');
+        connectTimer.current=window.setTimeout(()=>{
+            connectTimer.current=null;
+            if(id!==attempt.current||media!==player.current||!intended.current)return;
+            retry.current++;goodSince.current=0;
+            const candidate=target.alternates[retry.current-1]??target.url;
+            media.src=candidate;media.load();
+            void media.play().catch(e=>{
+                if(id!==attempt.current||!intended.current||e.name==='AbortError')return;
+                if(e.name==='NotAllowedError'){fail('اضغط تشغيل لإعادة الاتصال بالبث.');return;}
+                clearConnect();reconnect(media);
+            });
+            if(connectTimer.current===null)connectTimer.current=window.setTimeout(()=>{connectTimer.current=null;reconnect(media);},9500);
+        },grace?3400:Math.min(850*2**retry.current,4500));
+    }
     function start(ch: Channel, kind: PlaySource) {
         const isVideo = !!ch.hls && kind === 'live';
         const media = isVideo ? video.current : audio.current;
         const url = kind === 'recording' ? ch.recording : kind === 'audio-only' ? ch.audioUrl : ch.url;
         if (!media || !url) return;
         const id = ++attempt.current;
+        intended.current=true;retry.current=0;goodSince.current=0;
+        const live=kind==='audio-only'||kind==='live'&&ch.isRecording!==true;
+        playbackTarget.current={url,live,alternates:kind==='live'?ch.mirrors??[]:kind==='audio-only'?ch.audioMirrors??[]:[]};
+        // A native player controls live buffer depth. Only one selected source preloads.
+        media.preload='auto';
         for(const other of document.querySelectorAll<HTMLMediaElement>('.yr-app audio,.yr-app video'))if(other!==media&&!other.paused&&other.dataset.alertSound!=='true')other.pause();
         clearConnect();
         if (player.current && player.current !== media) { player.current.pause(); player.current.removeAttribute('src'); player.current.load(); }
         player.current = media;
-        setLastRadio(ch.name);
+        if(!ch.route)setLastRadio(ch.name);
         // Reveal the actual media element before play(), within the same tap. React state mirrors this DOM update.
         if (video.current) video.current.hidden = !isVideo;
         if (audio.current) audio.current.hidden = isVideo;
@@ -69,9 +100,9 @@ function useRadioEngine() {
         if (media.getAttribute('src') !== url || media.error || status === 'failed') { media.pause(); media.src = url; }
         media.muted = false;
         media.playbackRate = kind === 'recording' ? speed : 1;
-        connectTimer.current = window.setTimeout(() => { if (id === attempt.current && media.paused) fail('البث لم يبدأ بعد. اضغط ▶ في المشغّل أو افتح المصدر مباشرة.'); }, 12000);
+        connectTimer.current = window.setTimeout(() => { connectTimer.current=null;if (id===attempt.current&&intended.current){if(live)reconnect(media);else fail('التسجيل لم يبدأ. اضغط تشغيل للمحاولة مرة أخرى.');} }, 12000);
         // Call play in the same real tap, not after an await or a React effect.
-        void media.play().catch(e => { if (id === attempt.current && e.name !== 'AbortError') fail(e.name === 'NotAllowedError' ? 'المتصفح لم يسمح بالتشغيل هنا. اضغط زر التشغيل في المشغّل أو افتح المصدر.' : 'تعذر التشغيل هنا. جرّب تلاوة مسجّلة أو افتح المصدر خارج الصفحة.'); });
+        void media.play().catch(e => { if(id!==attempt.current||e.name==='AbortError')return;if(e.name==='NotAllowedError'){fail('المتصفح لم يسمح بالتشغيل. اضغط تشغيل للمحاولة مرة أخرى.');return;}if(live){clearConnect();reconnect(media);}else fail('تعذر تشغيل التسجيل. جرّب مرة أخرى.'); });
     }
     function sleep(min: number) {
         if (sleepTimer.current !== null) window.clearTimeout(sleepTimer.current);
@@ -81,10 +112,12 @@ function useRadioEngine() {
     }
     function playerEvents<T extends HTMLMediaElement>() {
         return {
-            onPlaying: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && !e.currentTarget.paused) { clearConnect(); setError(''); setStatus('playing'); } },
-            onPause: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && !e.currentTarget.error && e.currentTarget.paused) setStatus(s => s === 'failed' || s === 'loading' ? s : 'paused'); },
-            onEnded: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current) setStatus('paused'); },
-            onError: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && e.currentTarget.error) fail('تعذر فتح هذا الصوت داخل الصفحة. جرّب التلاوة المسجّلة إن توفرت، أو افتح المصدر.'); },
+            onPlaying: (e: React.SyntheticEvent<T>) => { if (e.currentTarget === player.current && !e.currentTarget.paused) { intended.current=true;goodSince.current=Date.now(); clearConnect(); setError(''); setStatus('playing'); } },
+            onWaiting: (e:React.SyntheticEvent<T>)=>{const m=e.currentTarget;if(m===player.current&&goodSince.current&&!m.paused)reconnect(m,{grace:true});},
+            onStalled: (e:React.SyntheticEvent<T>)=>{const m=e.currentTarget;if(m===player.current&&goodSince.current&&!m.paused&&m.readyState<3)reconnect(m,{grace:true});},
+            onPause: (e: React.SyntheticEvent<T>) => { if(e.currentTarget===player.current&&e.currentTarget.paused&&!e.currentTarget.error)setStatus(s=>s==='failed'||s==='loading'||s==='reconnecting'||s==='idle'?s:'paused'); },
+            onEnded: (e: React.SyntheticEvent<T>) => { if(e.currentTarget===player.current){if(playbackTarget.current?.live&&intended.current)reconnect(e.currentTarget);else setStatus('paused');} },
+            onError: (e: React.SyntheticEvent<T>) => {if(e.currentTarget===player.current&&e.currentTarget.error&&intended.current){clearConnect();if(playbackTarget.current?.live)reconnect(e.currentTarget);else fail('تعذر فتح التسجيل داخل الصفحة.');}},
         };
     }
     return { audio, video, current, source, status, error, showVideo, speed, sleepMin, playing, playback, setPlayback, start, stop, stopFully, clear, pauseForAdhan, sleep, setSpeed, setError, playerEvents };
@@ -181,7 +214,7 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
             {station.audioUrl&&<FileButton variant="primary" onClick={()=>choose(station,'audio-only')}>صوت فقط</FileButton>}
             {station.audioLabel&&<Caption>هذا بث إذاعي مستقل، وليس صوت الفيديو نفسه.</Caption>}
             <FileButton onClick={()=>choose(station,'live')}>مشاهدة مباشرة · فيديو</FileButton>
-            {current?.id===station.id&&(playing||status==='loading')&&<FileButton onClick={()=>{engine.stop();stationPanel.current?.close();}}>إيقاف التشغيل</FileButton>}
+            {current?.id===station.id&&(playing||status==='loading'||status==='reconnecting')&&<FileButton onClick={()=>{engine.stop();stationPanel.current?.close();}}>إيقاف التشغيل</FileButton>}
             <FileButton variant="ghost" onClick={()=>stationPanel.current?.close()}>إغلاق</FileButton>
         </div></>}</dialog>
         <p className="yr-copy">إذاعتا القرآن من مصر والسعودية، وقناة السنة النبوية، وتلاوات القرّاء. للمحطات المرئية اختر فيديو أو صوت فقط.</p>
@@ -205,7 +238,7 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
             {current && <>
                 <div className="yr-player-head" role="status">
                     <span className="yr-eq" data-live={playing || undefined} aria-hidden="true"><span /><span /><span /></span>
-                    <span className="yr-label">{status === 'loading' ? 'جارٍ الاتصال…' : playing ? 'يعمل الآن' : status === 'failed' ? 'تعذر التشغيل' : status === 'paused' ? 'متوقف مؤقتًا' : 'متوقف'} · {current.name}{source === 'recording' ? ' · الفاتحة (تسجيل)' : source === 'audio-only' ? ' · صوت فقط' : ''}</span>
+                    <span className="yr-label">{status === 'reconnecting' ? 'جارٍ إعادة الاتصال…' : status === 'loading' ? 'جارٍ الاتصال…' : playing ? 'يعمل الآن' : status === 'failed' ? 'تعذر التشغيل' : status === 'paused' ? 'متوقف مؤقتًا' : 'متوقف'} · {current.name}{source === 'recording' ? ' · الفاتحة (تسجيل)' : source === 'audio-only' ? ' · صوت فقط' : ''}</span>
                 </div>
                 {showVideo && <Caption>الفيديو يظهر أعلى الصفحة. لو خرجت لقسم آخر يكمل الصوت في الخلفية.</Caption>}
                 {playing && <div className="yr-wave" data-shape={theme.wave ?? 'bars'} aria-hidden="true">{Array.from({length:18},(_,i)=><span key={i} style={{animationDelay:(i%9)*100+'ms'}}/>)}</div>}
@@ -214,8 +247,8 @@ function Radio({broadcastsOnly=false}: {broadcastsOnly?:boolean}) {
             </>}
             {current && <>
                 <div className="yr-control-deck"><div className="yr-actions" role="group" aria-label="التحكم في التشغيل">
-                    <FileButton variant="primary" disabled={playing||status==='loading'} onClick={()=>engine.start(current,source)}><Icon name="play"/> تشغيل</FileButton>
-                    <FileButton disabled={!playing&&status!=='loading'} onClick={engine.stop}><Icon name="pause"/> إيقاف مؤقت</FileButton>
+                    <FileButton variant="primary" disabled={playing||status==='loading'||status==='reconnecting'} onClick={()=>engine.start(current,source)}><Icon name="play"/> تشغيل</FileButton>
+                    <FileButton disabled={!playing&&status!=='loading'&&status!=='reconnecting'} onClick={engine.stop}><Icon name="pause"/> إيقاف مؤقت</FileButton>
                     <FileButton onClick={engine.stopFully}><Icon name="stop"/> إيقاف كامل</FileButton>
                 </div><div className="yr-actions" aria-label="نوع البث">
                     {current.audioUrl && <FileButton variant="secondary" selected={source === 'audio-only'} onClick={() => {engine.setPlayback('audio-only');engine.start(current,'audio-only');}}>صوت فقط</FileButton>}
@@ -325,7 +358,7 @@ function MushafPages({onDetail}:{onDetail:(sura:number)=>void}) {
     function pauseListening(){playAttempt.current++;recitation.current?.pause();setListenState('paused');}
     function playListening(url=listenUrl){
         const el=recitation.current;if(!el)return;
-        if(radio.playing||radio.status==='loading')radio.stop();
+        if(radio.playing||radio.status==='loading'||radio.status==='reconnecting')radio.stop();
         const token=++playAttempt.current;setListenError('');setListenState('loading');
         if(el.getAttribute('src')!==url||el.error)el.src=url;
         void el.play().catch(()=>{if(token!==playAttempt.current)return;setListenState('idle');setListenError('تعذر تشغيل التلاوة. جرّب مرة أخرى أو اختر قارئًا آخر.');});
@@ -1042,7 +1075,7 @@ function Home() {
         </section>
         <Link className="yr-ramadan-banner" to="/ramadan">🌙 قسم رمضان · الصيام والإفطار والتراويح والورد اليومي</Link>
         <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
-        <div className="yr-quick-pills">{([['/daily?tasbih','🧮','السبحة'],['/daily?adhkar','🤲','الأذكار'],['/daily?faith','🌙','يومي الإيماني'],['/qibla','🧭','القبلة']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill">{icon} {name}</Link>)}</div>
+        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/ramadan','moon','الصيام'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
     </div>;
 }
 
@@ -1138,8 +1171,8 @@ function ThemeStudio() {
 }
 
 function SectionLinks({title,items}:{title:string;items:[string,string][]}){return <div className="yr-card"><h2 className="yr-site-heading">{title}</h2><div className="yr-actions">{items.map(([r,n])=><Link key={r} className="file-button" to={r}>{n}</Link>)}</div></div>;}
-function LibraryHome(){return <SectionLinks title="المكتبة" items={[["/books","الكتب والأدعية"],["/stories","قصص الأنبياء"],["/tawashih","التواشيح"],["/lessons","الخطب والدروس"],["/more","البودكاست والمزيد"]]}/>;}
-function WorshipHome(){return <SectionLinks title="العبادة" items={[["/daily","الأذكار والمسبحة واليومية"],["/times","المواقيت والأذان"],["/qibla","اتجاه القبلة"],["/ramadan","رمضان"],["/notebook","المفكرة"],["/alarm","المنبّه"]]}/>;}
+function LibraryHome(){return <SectionLinks title="المكتبة" items={[["/audio-library","المكتبة الصوتية"],["/books","الكتب والأدعية"],["/stories","قصص الأنبياء"],["/tawashih","التواشيح"],["/lessons","الخطب والدروس"],["/more","البودكاست والمزيد"]]}/>;}
+function WorshipHome(){return <SectionLinks title="العبادة" items={[["/daily","الأذكار والمسبحة واليومية"],["/audio-library","المكتبة الصوتية والأذكار"],["/times","المواقيت والأذان"],["/qibla","اتجاه القبلة"],["/ramadan","رمضان"],["/notebook","المفكرة"],["/alarm","المنبّه"]]}/>;}
 
 
 function Ramadan() {
@@ -1320,59 +1353,47 @@ function Qibla() {
 
 /* ---------------- المزيد: الثيمات والتلاوات المسجلة ---------------- */
 
-type Reciter = { id: number; name: string; server: string; allowed: number[] };
-const firstReciter = { id: 123, name: 'مشاري العفاسي', server: 'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/', allowed: Array.from({length: 114}, (_,i) => i+1) };
-function Recitations() {
-    const [reciters, setReciters] = useState<Reciter[]>([firstReciter]);
-    const [err, setErr] = useState('');
-    const [rid, setRid] = useState(123);
-    const [surah, setSurah] = useState(1);
-    const [audioErr, setAudioErr] = useState('');
-    const engine=useContext(RadioCtx)!;
-    useEffect(() => {
-        const request = new AbortController();
-        fetch('https://www.mp3quran.net/api/v3/reciters?language=ar', {signal: request.signal})
-            .then(r => { if (!r.ok) throw new Error('http'); return r.json(); })
-            .then(j => {
-                if (request.signal.aborted) return;
-                type Edition = { server: string; surah_list: string; rewaya_id: number; surah_total: number };
-                const list = ((j?.reciters ?? []) as {id: number; name: string; moshaf?: Edition[]}[]).flatMap(r => {
-                    const editions = (r.moshaf ?? []).filter(m => /^https:\/\//.test(m.server) && m.surah_list);
-                    const m = editions.find(m => m.surah_total === 114 && m.rewaya_id === 1) ?? editions.find(m => m.surah_total === 114) ?? editions[0];
-                    if (!m) return [];
-                    const allowed = m.surah_list.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 114);
-                    return allowed.length ? [{ id: r.id, name: r.name, server: m.server.replace(/\/?$/, '/'), allowed }] : [];
-                });
-                if (!list.length) throw new Error('data');
-                setReciters([firstReciter, ...list.filter(x => x.id !== 123)]);
-            })
-            .catch(() => { if (!request.signal.aborted) setErr('تعذر تحميل باقي القرّاء. تلاوات العفاسي متاحة هنا.'); });
-        return () => request.abort();
-    }, []);
-    const reciter = reciters.find(r => r.id === rid) ?? firstReciter;
-    const src = reciter.server + String(surah).padStart(3, '0') + '.mp3';
-    const channel:Channel={id:`recite:${rid}:${surah}`,name:`${reciter.name} · ${surahs[surah-1][1]}`,detail:'تلاوة مسجّلة',url:src,route:'/reciters'};
-    const active=engine.current?.id===channel.id;
-    return <div className="yr-card">
-        <p className="yr-label">مكتبة التلاوات المسجّلة</p>
-        <p className="yr-copy">اختر القارئ والسورة واستمع للتلاوة كاملة، من مكتبة mp3quran.net.</p>
-        {err && <p role="status" className="yr-copy">{err}</p>}
-        <div className="yr-form" style={{ borderStyle: 'solid' }}>
-            <label>القارئ
-                <select value={rid} onChange={e => { const id = Number(e.target.value); const next = reciters.find(r => r.id === id); setRid(id); if (next && !next.allowed.includes(surah)) setSurah(next.allowed[0]); setAudioErr(''); }}>
-                    {reciters.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
-            </label>
-            <label>السورة
-                <select value={surah} onChange={e => { setSurah(Number(e.target.value)); setAudioErr(''); }}>
-                    {surahs.filter(([n]) => reciter.allowed.includes(n)).map(([n, nm]) => <option key={n} value={n}>{format(n)} · {nm}</option>)}
-                </select>
-            </label>
-            <div className="yr-actions"><FileButton variant="primary" onClick={()=>engine.start(channel,'live')}>شغّل التلاوة</FileButton>{active&&<><FileButton disabled={!engine.playing&&engine.status!=='loading'} onClick={engine.stop}>إيقاف مؤقت</FileButton><FileButton onClick={engine.stopFully}>إيقاف كامل</FileButton></>}</div>
-            <details className="yr-details"><summary>التسجيل لا يعمل؟ افتحه مباشرة</summary><div className="yr-actions"><ButtonLink variant="secondary" href={src}>افتح التسجيل مباشرة</ButtonLink></div></details>
-            {(audioErr||active&&engine.error)&&<p role="status" className="yr-muted">{audioErr||engine.error}</p>}
-        </div>
-    </div>;
+const egyptianVoices = new Set(['عبد الباسط عبد الصمد','محمد صديق المنشاوي','محمود خليل الحصري','محمد الطبلاوي','محمود علي البنا','مصطفى إسماعيل','محمد جبريل','محمد رفعت','طه الفشني','الشحات محمد أنور','محمود الشحات أنور','عبد الفتاح الشعشاعي','أحمد نعينع','أحمد محمد عامر','راغب مصطفى غلوش','كامل يوسف البهتيمي','أبو العينين شعيشع','حمدي الزامل','عبد العزيز حصان','محمود عبد الحكم'].map(normalize));
+const portraits:Record<string,[string,string]>={
+ 'abdulbasit-abdulsamad':['https://upload.wikimedia.org/wikipedia/commons/6/6a/Abdul_Basit_Abd_us-Samad.jpg','https://commons.wikimedia.org/wiki/File:Abdul_Basit_Abd_us-Samad.jpg'],
+ 'mahmoud-husary':['https://upload.wikimedia.org/wikipedia/commons/7/70/Hussary.jpg','https://commons.wikimedia.org/wiki/File:Hussary.jpg'],
+ 'mishary-alafasy':['https://upload.wikimedia.org/wikipedia/commons/2/24/%D0%9C%D0%B8%D1%88%D0%B0%D1%80%D0%B8_%D0%A0%D0%B0%D1%88%D0%B8%D0%B4.jpg','https://commons.wikimedia.org/wiki/File:%D0%9C%D0%B8%D1%88%D0%B0%D1%80%D0%B8_%D0%A0%D0%B0%D1%88%D0%B8%D0%B4.jpg'],
+};
+function Tile({name,icon,action,choose,favorite,toggle,photo,children}:{name:string;icon:string;action:string;choose:()=>void;favorite:boolean;toggle:()=>void;photo?:string;children?:React.ReactNode}){
+    return <article className="yr-media-tile"><button className="yr-tile-star" type="button" aria-label={'المفضلة: '+name} aria-pressed={favorite} onClick={toggle}><Icon name="star"/></button><span className="yr-tile-medal" aria-hidden="true"><Icon name={icon}/>{photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e=>e.currentTarget.hidden=true}/>}</span><strong>{name}</strong>{children}<FileButton compact onClick={choose}>{action}</FileButton></article>;
+}
+function Recitations(){
+    const engine=useEngine();
+    const [query,setQuery]=useState(''),[sort,setSort]=useState('popular'),[page,setPage]=useState(0),[pick,setPick]=useState<[string,string]|null>(null);
+    const [surahQuery,setSurahQuery]=useState('');
+    const [fav,setFav]=useLocalState<string[]>('yr-fav-readers.v1',[]);
+    const dialog=useRef<HTMLDialogElement>(null);
+    const key=normalize(query).replace(/\s/g,'');
+    const found=readerVoices.filter(([id,name])=>normalize(name).replace(/\s/g,'').includes(key)&&(sort!=='egypt'||egyptianVoices.has(normalize(name)))&&(sort!=='fav'||fav.includes(id)));
+    if(sort==='alpha'||sort==='egypt')found.sort(([,a],[,b])=>a.localeCompare(b,'ar'));
+    const visible=found.slice(24*page,24*(page+1));
+    function select(item:[string,string]){setPick(item);setSurahQuery('');dialog.current?.showModal();}
+    function play(n:number){if(!pick)return;const [id,name]=pick;engine.start({id:`recite:${id}:${n}`,name:`${name} · ${surahs[n-1][1]}`,detail:'تلاوة مسجّلة',url:reciterUrl(id,n),route:'/reciters',isRecording:true},'live');dialog.current?.close();}
+    return <section aria-label="القراء"><h2 className="yr-site-heading">القراء</h2><p className="yr-copy">اختار القارئ، وافتح «السور» للاستماع. {format(readerVoices.length)} قارئًا، وكل واحد له تسجيل للسور كاملة.</p>
+    <div className="yr-form yr-reader-filter"><label>ابحث باسم القارئ<input type="search" value={query} placeholder="مثال: المنشاوي أو عبد الباسط" onChange={e=>{setQuery(e.target.value);setPage(0);}}/></label><div className="yr-actions" role="group" aria-label="ترتيب القراء وتصفيتهم">{[['popular','الأشهر'],['alpha','أبجدي'],['egypt','المصريون'],['fav','المفضلة']].map(([id,n])=><FileButton compact key={id} selected={sort===id} onClick={()=>{setSort(id);setPage(0);}}>{n}</FileButton>)}</div></div>
+    {sort==='egypt'&&<Caption>مختارات من القراء المصريين الموثّقين في هذا الدليل.</Caption>}
+    <p className="yr-copy" role="status">{visible.length?`${format(page*24+1)}–${format(page*24+visible.length)} من ${format(found.length)}`:'لا يوجد قارئ مطابق.'}</p>
+    <div className="yr-media-grid">{visible.map(([id,name])=><Tile key={id} name={name} photo={portraits[id.split('/')[0]]?.[0]} icon="headphones" action="السور" choose={()=>select([id,name])} favorite={fav.includes(id)} toggle={()=>setFav(fav.includes(id)?fav.filter(x=>x!==id):[...fav,id])}/>)}</div>
+    {found.length>24&&<div className="yr-actions"><FileButton disabled={!page} onClick={()=>setPage(p=>p-1)}>السابق</FileButton><FileButton disabled={(page+1)*24>=found.length} onClick={()=>setPage(p=>p+1)}>التالي</FileButton></div>}
+    <dialog ref={dialog} className="yr-menu yr-sura-dialog" aria-label="سور القارئ"><div className="yr-city-panel"><div className="yr-side-head"><strong>{pick?.[1]}</strong><FileButton compact aria-label="أغلق السور" onClick={()=>dialog.current?.close()}>✕</FileButton></div><label className="yr-story-label">ابحث عن سورة<input type="search" value={surahQuery} onChange={e=>setSurahQuery(e.target.value)}/></label><div className="yr-sura-list">{surahs.filter(([n,name])=>normalize(name).includes(normalize(surahQuery))||String(n)===normalize(surahQuery)).map(([n,name])=><FileButton key={n} onClick={()=>play(n)}><Icon name="play"/> {format(n)} · {name}</FileButton>)}</div></div></dialog>
+    {engine.current?.route==='/reciters'&&engine.error&&<p role="status" className="yr-copy">{engine.error}</p>}
+    <details className="yr-details"><summary>مصدر التلاوات والصور</summary><Caption>التلاوات من <TextLink href="https://www.mp3quran.net/eng/api">MP3 Quran</TextLink>. الصور المتاحة من ويكيميديا كومنز: <TextLink href={portraits['abdulbasit-abdulsamad'][1]}>عبد الباسط</TextLink>، <TextLink href={portraits['mahmoud-husary'][1]}>الحصري</TextLink>، <TextLink href={portraits['mishary-alafasy'][1]}>العفاسي</TextLink>. رمز السماعة بديل عند عدم توفر صورة موثقة.</Caption></details></section>;
+}
+const mediaSections=[['translation','ترجمات المعاني','globe'],['study','التفسير والسيرة والحديث','book'],['dhikr','الأذكار والرقية','mosque'],['mix','تلاوات متنوعة','headphones']] as const;
+function AudioLibrary(){
+    const engine=useEngine();const [group,setGroup]=useState<typeof mediaSections[number][0]>('translation');const [favoriteOnly,setFavoriteOnly]=useState(false);
+    const [fav,setFav]=useLocalState<number[]>('yr-fav-library.v1',[]);const rows=mediaCatalog.filter(([g,,,id])=>g===group&&(!favoriteOnly||fav.includes(id)));const glyph=mediaSections.find(([id])=>id===group)?.[2]??'radio';
+    return <section aria-label="المكتبة الصوتية"><h2 className="yr-site-heading">المكتبة الصوتية</h2><div className="yr-actions" role="group" aria-label="أقسام المكتبة الصوتية">{mediaSections.map(([id,n])=><FileButton key={id} selected={id===group} onClick={()=>setGroup(id)}>{n}</FileButton>)}<FileButton selected={favoriteOnly} onClick={()=>setFavoriteOnly(!favoriteOnly)}>المفضلة فقط</FileButton></div>
+    <Caption>{format(rows.length)} قناة. تُشغّل القناة داخل التطبيق.</Caption>
+    <div className="yr-media-grid">{rows.map(([,name,url,id])=><Tile key={id} name={name} icon={glyph} action={engine.current?.id===`audio:${id}`&&engine.playing?'يعمل الآن':'تشغيل'} choose={()=>engine.start({id:`audio:${id}`,name,detail:'المكتبة الصوتية',url,route:'/audio-library'},'live')} favorite={fav.includes(id)} toggle={()=>setFav(fav.includes(id)?fav.filter(x=>x!==id):[...fav,id])}/>)}</div>
+    {group==='study'&&<div className="yr-actions"><Link className="file-button" to="/stories">قصص الأنبياء · اختر الحلقة والراوي</Link></div>}
+    {engine.current?.route==='/audio-library'&&engine.error&&<p role="status" className="yr-copy">{engine.error}</p>}
+    <Caption>البث من <TextLink href="https://www.mp3quran.net/ar/radios">دليل إذاعات MP3 Quran</TextLink>. الترجمات لمعاني القرآن، وليست بديلًا عن النص العربي.</Caption></section>;
 }
 
 function Stories() {
@@ -1622,7 +1643,7 @@ const topPaths: Record<string,string> = {
  menu:'M4 6h16M4 12h16M4 18h16', pin:'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
  install:'M12 3v12m-4-4 4 4 4-4M5 17v4h14v-4', sun:'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4m0-12.8L17 7M7 17l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
  moon:'M20 15A9 9 0 0 1 9 4 9 9 0 1 0 20 15Z', compass:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-5-4-2 6-6 2 2-6 6-2Z',
- home:'m3 10 9-7 9 7v10h-6v-6H9v6H3Z', book:'M12 6v14m0-14c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z', radio:'M4 10h16v10H4Zm3 0 11-6M8 15h.1m3 0h.1m3-1h3m-3 3h3',
+ globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z', home:'m3 10 9-7 9 7v10h-6v-6H9v6H3Z', book:'M12 6v14m0-14c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z', radio:'M4 10h16v10H4Zm3 0 11-6M8 15h.1m3 0h.1m3-1h3m-3 3h3',
  headphones:'M4 13v-2a8 8 0 1 1 16 0v2m-16 0h4v6H4zm12 0h4v6h-4z', mosque:'M3 20h18M6 20v-7h12v7M6 13c0-3 3-5 6-7 3 2 6 4 6 7m-6 3v4m6-7h3V6m-2 2h4M12 3v3', library:'M4 4h4v16H4zm4 0h4v16H8zm4 2 4-1 4 14-4 1Z',
  duaarrow:'m9 5 7 7-7 7', prev:'M19 6v12M15 5l-10 7 10 7V5Z', next:'M5 6v12m4-13 10 7-10 7V5Z', stop:'M6 6h12v12H6Z', play:'m9 5 11 7-11 7V5Z', pause:'M9 5v14m6-14v14', search:'M15 15l5 5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
  star:'m12 3 2.8 5.8 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.7l6.2-.9Z', notes:'M7 4h12v16H7V4ZM4 8h5M4 12h5m-5 4h5m2-7h5m-5 4h5', mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 1 0 6 0V6a3 3 0 0 0-3-3Zm-6 9a6 6 0 0 0 12 0m-6 6v3m-3 0h6', palette:'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1-4 1.5 1.5 0 0 1 1.5-2H19a2 2 0 0 0 2-2 9 9 0 0 0-9-10ZM6 12h.1M9 7h.1m5 0h.1m3 4h.1'
@@ -1718,8 +1739,6 @@ export function App() {
     const engine = useRadioEngine();
     const path = usePath();
     const onHome = path==='/';
-    const [recitersOpened,setRecitersOpened]=useState(path==='/reciters');
-    useEffect(()=>{if(path==='/reciters')setRecitersOpened(true);},[path]);
     useEffect(() => {
         if (!theme.auto || !themeSaved.ready) return;
         const apply = () => { const h = new Date().getHours(); const want = h >= 6 && h < 18 ? 'light' : 'dark'; if (theme.mode !== want) setTheme({ ...theme, mode: want }); };
@@ -1737,7 +1756,7 @@ export function App() {
         <PrayerRuntime engine={engine}>
         <div onPlayCapture={e=>{
             const m=e.target;if(!(m instanceof HTMLMediaElement)||m===engine.audio.current||m===engine.video.current||m.dataset.alertSound==='true')return;
-            if(engine.playing||engine.status==='loading')engine.stop();
+            if(engine.playing||engine.status==='loading'||engine.status==='reconnecting')engine.stop();
             for(const other of e.currentTarget.querySelectorAll<HTMLMediaElement>('audio,video'))if(other!==m&&!other.paused&&other.dataset.alertSound!=='true')other.pause();
         }} className={desk ? 'yr-app yr-desk' : 'yr-app'} data-theme={theme.mode} data-accent={theme.accent} data-palette={theme.palette ?? 'elgamal'} data-glass={(theme.glass ?? 0) > 0 ? 'on' : undefined} style={{
             ...(theme.bg === 'custom' && theme.bgImage ? { backgroundImage: `url(${theme.bgImage})`, backgroundSize: 'cover', backgroundPosition: 'center' } :
@@ -1758,11 +1777,11 @@ export function App() {
                 <FileButton variant="secondary" compact selected={edit} onClick={() => setEdit(!edit)}>{edit ? 'إنهاء تعديلات الجهاز' : 'تعديلات جهازي'}</FileButton>
             </div>}
             {edit && <p className="yr-copy">لإضافة قناة افتح الراديو. للحديث والملاحظات افتح اليومية. الحفظ على هذا المتصفح فقط، ولا يغيّر نسخة الزوار.</p>}
-            <div className="yr-mediabar" role="region" aria-label="المشغّل المستمر" hidden={!engine.playing}>
+            <div className="yr-mediabar" role="region" aria-label="المشغّل المستمر" hidden={!engine.playing&&engine.status!=='reconnecting'}>
                 {engine.current && <>
                 <div className="yr-mediabar-head">
                     <span className="yr-eq" data-live={engine.playing || undefined} aria-hidden="true"><span /><span /><span /></span>
-                    <Link className="yr-mediabar-name" to={engine.current.route??(engine.showVideo ? '/fm' : '/radio')}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
+                    <Link className="yr-mediabar-name" to={engine.current.route??(engine.showVideo ? '/fm' : '/radio')}>{engine.current.name}{engine.source === 'recording' ? ' · تسجيل' : engine.source === 'audio-only' ? ' · صوت فقط' : ''}{engine.playing ? '' : engine.status === 'reconnecting' ? ' · جارٍ إعادة الاتصال…' : engine.status === 'loading' ? ' · جارٍ الاتصال…' : ' · متوقف'}</Link>
                     <FileButton compact variant="ghost" onClick={engine.stopFully} aria-label="إيقاف البث بالكامل"><Icon name="stop"/></FileButton>
                 </div>
                 {engine.showVideo && path !== '/radio' && path !== '/fm' && <Caption>الفيديو مستمر في الخلفية. اضغط الاسم للعودة للمشاهدة.</Caption>}
@@ -1771,7 +1790,6 @@ export function App() {
             </div>
             <nav className="file-nav yr-nav yr-bottom-nav yr-ref-nav" aria-label="أقسام الجمل راديو">{bottomTabs.map(([to,icon,n])=><NavLink end={to==='/'} to={to} key={to}><Icon name={icon}/><span>{n}</span></NavLink>)}</nav>
             {alarm.ring&&<div className="yr-alarm-ring" role="alert"><strong>⏰ {alarm.ring.label}</strong><FileButton onClick={()=>alarm.dismiss(false)}>إيقاف المنبه</FileButton><FileButton onClick={()=>alarm.dismiss(true)}>غفوة ٥ دقائق</FileButton></div>}
-            {(recitersOpened||path==='/reciters')&&<div hidden={path!=='/reciters'}><Recitations/></div>}
             <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/radio" element={<Radio />} />
@@ -1785,7 +1803,8 @@ export function App() {
                 <Route path="/fm" element={<Radio key="fm" broadcastsOnly/>} />
                 <Route path="/library" element={<LibraryHome/>} />
                 <Route path="/worship" element={<WorshipHome/>} />
-                <Route path="/reciters" element={null} />
+                <Route path="/reciters" element={<Recitations/>} />
+                <Route path="/audio-library" element={<AudioLibrary/>} />
                 <Route path="/ramadan" element={<Ramadan/>} />
                 <Route path="/themes" element={<ThemeStudio/>} />
                 <Route path="/books" element={<Library section="books"/>} />
@@ -1804,4 +1823,4 @@ export function App() {
         </EditCtx.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-            }
+                                                                                                                                                                  }
