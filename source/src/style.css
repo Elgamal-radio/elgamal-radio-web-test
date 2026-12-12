@@ -444,3 +444,11 @@ dialog.yr-side-dialog::backdrop{background:rgba(0,0,0,.55);}
 .yr-dialog-inner .yr-side-head{padding:0 0 4px}
 .yr-island-options .yr-check{min-height:38px;padding-block:5px}
 .yr-note-dialog .yr-dialog-inner .file-button[data-variant=primary]{background:var(--yr-accent);color:var(--yr-bg)}
+.yr-full-dhikr{white-space:pre-line;line-height:1.85;display:block;margin-block:8px}
+.yr-map-embed,.yr-inshad-frame{width:100%;border:1px solid var(--yr-border);border-radius:12px;min-height:350px;margin-block:10px;background:var(--yr-input)}
+.yr-worship-counters{display:grid;gap:6px}.yr-counter{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--yr-border)}
+.yr-counter b{color:var(--yr-accent);margin-inline-start:4px}
+.yr-island-dua{display:block;color:var(--yr-accent);margin-block:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.yr-dua-idle{position:fixed;bottom:calc(68px + env(safe-area-inset-bottom));z-index:7;display:grid;max-width:min(330px,calc(100% - 20px));padding:4px;background:var(--yr-card);border-radius:10px;border:1px solid var(--yr-accent)}
+.yr-dua-idle[data-edge=top]{bottom:auto;top:calc(8px + env(safe-area-inset-top))}.yr-dua-idle[data-side=left]{left:10px}.yr-dua-idle[data-side=right]{right:10px}.yr-dua-idle[data-side=center]{left:50%;transform:translateX(-50%)}.yr-dua-idle a{color:var(--yr-text);padding:8px;max-height:25vh;overflow:auto}
+.yr-inshad-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--yr-border)}
