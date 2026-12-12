@@ -1639,14 +1639,16 @@ function Sermons(){
 function PodcastsPage(){
     const engine=useEngine();
     const [showId,setShow]=useState(podcastShows[0].id);
-    const [status,setStatus]=useState('');
     const show=podcastShows.find(x=>x.id===showId)??podcastShows[0];
+    const selected=engine.current?.id.startsWith('pod:'+show.id+':')===true;
+    const selectedEpisode=selected?show.episodes[Number(engine.current?.id.split(':').at(-1))]:undefined;
     function play(ep:{title:string;url:string},i:number){engine.start({id:'pod:'+show.id+':'+i,name:show.name+' · '+ep.title,detail:show.kind,url:ep.url,route:'/podcasts',isRecording:true},'live');}
     return <section aria-label="البودكاست والدروس"><h2 className="yr-site-heading">🎙 البودكاست والدروس</h2>
       <p className="yr-copy">اختر البرنامج ثم الحلقة، ويشتغل الصوت داخل التطبيق بمشغّل التسجيلات الكامل. برامج دينية فقط.</p>
       <div className="yr-actions" role="group" aria-label="البرامج">{podcastShows.map(x=><FileButton key={x.id} selected={x.id===show.id} onClick={()=>setShow(x.id)}>{x.name}</FileButton>)}</div>
       <div className="yr-podcast-list">{show.episodes.map((ep,i)=><div className="yr-note yr-pod-ep" key={ep.url}><span>{ep.title}</span><FileButton compact variant="primary" onClick={()=>play(ep,i)}>{engine.current?.id==='pod:'+show.id+':'+i&&engine.playing?'يعمل الآن':'تشغيل'}</FileButton></div>)}</div>
-      {status&&<p role="status">{status}</p>}
+      {selected&&engine.status==='loading'&&<p className="yr-copy" role="status">جارٍ تحميل التسجيل…</p>}
+      {selected&&engine.status==='failed'&&<p className="yr-note" role="status">{engine.error}{selectedEpisode&&'sourcePage' in selectedEpisode&&typeof selectedEpisode.sourcePage==='string'&&<> <TextLink href={selectedEpisode.sourcePage}>افتح هذه الحلقة على إسلام ويب</TextLink></>}</p>}
       <Sermons/>
       <VideoLessons/>
       <details className="yr-details"><summary>مصدر البرنامج</summary><Caption><TextLink href={show.source}>{show.source.includes('islamweb')?'إسلام ويب - صوتيات الشيخ':show.source.includes('anchor')?'بودكاست تلاوات نادرة':show.source.includes('spreaker')?'بودكاست قصص القرآن':'بودكاست السيرة النبوية - طارق السويدان'}</TextLink>. التسجيلات تُشغّل من مصدرها الرسمي ولا تُنسَخ.</Caption></details>
@@ -2179,4 +2181,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-                      }
+            }
