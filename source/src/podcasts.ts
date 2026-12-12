@@ -113,6 +113,218 @@ export const podcastShows = [
   ]
  },
  {
+  "id": "qisas-hayawan",
+  "name": "قصص الحيوان في القرآن · أحمد بهجت",
+  "kind": "قصص",
+  "source": "https://mwswaa-lktb-lswty.simplecast.com/",
+  "episodes": [
+   {
+    "title": "قصص الحيوان في القران | جزء (2-2)",
+    "url": "https://pscrb.fm/rss/p/p.podderapp.com/5624967720/injector.simplecastaudio.com/d8d6f4e4-5b2c-445e-a265-05441aa32e2f/episodes/14495a96-10c5-4b7e-ae8c-3392b9e5c5b3/audio/128/default.mp3?aid=rss_feed&amp;awCollectionId=d8d6f4e4-5b2c-445e-a265-05441aa32e2f&amp;awEpisodeId=14495a96-10c5-4b7e-ae8c-3392b9e5c5b3&amp;feed=h6juYMNL"
+   },
+   {
+    "title": "قصص الحيوان في القران | جزء (1-2)",
+    "url": "https://pscrb.fm/rss/p/p.podderapp.com/5624967720/injector.simplecastaudio.com/d8d6f4e4-5b2c-445e-a265-05441aa32e2f/episodes/f16ffaac-9e03-490c-ac5d-eb1c952b324b/audio/128/default.mp3?aid=rss_feed&amp;awCollectionId=d8d6f4e4-5b2c-445e-a265-05441aa32e2f&amp;awEpisodeId=f16ffaac-9e03-490c-ac5d-eb1c952b324b&amp;feed=h6juYMNL"
+   }
+  ]
+ },
+ {
+  "id": "nabat",
+  "name": "نباتات حديقة القرآن النباتية",
+  "kind": "قصص",
+  "source": "https://www.spreaker.com/show/5821790/episodes/feed",
+  "episodes": [
+   {
+    "title": "نباتات حديقة القرآن النباتية - الضريع",
+    "url": "https://api.spreaker.com/download/episode/53349696/episode_53349696.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - السدر",
+    "url": "https://api.spreaker.com/download/episode/53349699/episode_53349699.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - القثاء",
+    "url": "https://api.spreaker.com/download/episode/53349707/episode_53349707.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - العدس",
+    "url": "https://api.spreaker.com/download/episode/53349697/episode_53349697.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - الطلح",
+    "url": "https://api.spreaker.com/download/episode/53349705/episode_53349705.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - الكمأة",
+    "url": "https://api.spreaker.com/download/episode/53349709/episode_53349709.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - الكافور",
+    "url": "https://api.spreaker.com/download/episode/53349711/episode_53349711.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - العنب",
+    "url": "https://api.spreaker.com/download/episode/53349714/episode_53349714.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - الكَتم",
+    "url": "https://api.spreaker.com/download/episode/53349716/episode_53349716.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - القُسْط",
+    "url": "https://api.spreaker.com/download/episode/53349715/episode_53349715.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - الغرقد",
+    "url": "https://api.spreaker.com/download/episode/53349719/episode_53349719.mp3"
+   },
+   {
+    "title": "نباتات حديقة القرآن النباتية - اليقطين",
+    "url": "https://api.spreaker.com/download/episode/53349721/episode_53349721.mp3"
+   }
+  ]
+ },
+ {
+  "id": "kishk",
+  "name": "خطب وقصص عبد الحميد كشك",
+  "kind": "خطب",
+  "source": "https://audio.islamweb.net/audio/lectures/374/",
+  "episodes": [
+   {
+    "title": "سليمان عليه السلام - 1",
+    "url": "https://audio.islamweb.net/audio/download/93250"
+   },
+   {
+    "title": "سليمان عليه السلام - 2",
+    "url": "https://audio.islamweb.net/audio/download/93251"
+   },
+   {
+    "title": "سليمان عليه السلام - 3",
+    "url": "https://audio.islamweb.net/audio/download/93252"
+   },
+   {
+    "title": "سليمان عليه السلام - 4",
+    "url": "https://audio.islamweb.net/audio/download/93253"
+   },
+   {
+    "title": "سليمان عليه السلام - 5",
+    "url": "https://audio.islamweb.net/audio/download/93254"
+   },
+   {
+    "title": "سليمان عليه السلام - 6",
+    "url": "https://audio.islamweb.net/audio/download/93255"
+   },
+   {
+    "title": "سليمان عليه السلام - 7",
+    "url": "https://audio.islamweb.net/audio/download/93256"
+   },
+   {
+    "title": "سليمان عليه السلام - 8",
+    "url": "https://audio.islamweb.net/audio/download/93257"
+   },
+   {
+    "title": "سليمان عليه السلام - 9",
+    "url": "https://audio.islamweb.net/audio/download/93258"
+   },
+   {
+    "title": "سليمان عليه السلام - 10",
+    "url": "https://audio.islamweb.net/audio/download/93259"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 1",
+    "url": "https://audio.islamweb.net/audio/download/93197"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 2",
+    "url": "https://audio.islamweb.net/audio/download/93198"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 3",
+    "url": "https://audio.islamweb.net/audio/download/93199"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 4",
+    "url": "https://audio.islamweb.net/audio/download/93200"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 5",
+    "url": "https://audio.islamweb.net/audio/download/93201"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 6",
+    "url": "https://audio.islamweb.net/audio/download/93202"
+   },
+   {
+    "title": "مع يوسف عليه السلام - 7",
+    "url": "https://audio.islamweb.net/audio/download/93203"
+   },
+   {
+    "title": "آدم عليه السلام - 1",
+    "url": "https://audio.islamweb.net/audio/download/93325"
+   },
+   {
+    "title": "آدم عليه السلام - 2",
+    "url": "https://audio.islamweb.net/audio/download/93326"
+   },
+   {
+    "title": "آدم عليه السلام - 3",
+    "url": "https://audio.islamweb.net/audio/download/93327"
+   },
+   {
+    "title": "آدم عليه السلام - 4",
+    "url": "https://audio.islamweb.net/audio/download/93328"
+   },
+   {
+    "title": "ادم عليه السلام - 5",
+    "url": "https://audio.islamweb.net/audio/download/93329"
+   },
+   {
+    "title": "الهجرة النبوية - 1",
+    "url": "https://audio.islamweb.net/audio/download/93314"
+   },
+   {
+    "title": "الهجرة النبوية - 2",
+    "url": "https://audio.islamweb.net/audio/download/93315"
+   },
+   {
+    "title": "الهجرة النبوية - 3",
+    "url": "https://audio.islamweb.net/audio/download/93316"
+   }
+  ]
+ },
+ {
+  "id": "shaarawy",
+  "name": "خواطر وتفسير الشعراوي",
+  "kind": "دروس وتفسير",
+  "source": "https://audio.islamweb.net/audio/lectures/772/",
+  "episodes": [
+   {
+    "title": "خواطر · الحلقة الثالثة",
+    "url": "https://audio.islamweb.net/audio/download/427220"
+   },
+   {
+    "title": "خواطر · الحلقة الثانية",
+    "url": "https://audio.islamweb.net/audio/download/427219"
+   },
+   {
+    "title": "خواطر · الحلقة الأولى",
+    "url": "https://audio.islamweb.net/audio/download/427218"
+   },
+   {
+    "title": "تفسير سورة الفاتحة 1",
+    "url": "https://audio.islamweb.net/audio/download/90288"
+   },
+   {
+    "title": "تفسير سورة الفاتحة 2",
+    "url": "https://audio.islamweb.net/audio/download/90287"
+   },
+   {
+    "title": "تفسير سورة الفاتحة 3",
+    "url": "https://audio.islamweb.net/audio/download/90286"
+   }
+  ]
+ },
+ {
   "id": "heweny-sira",
   "name": "دروس أبي إسحاق الحويني · صحيح السيرة النبوية",
   "kind": "دروس",
