@@ -1,4 +1,4 @@
-export type Channel = { id: string; name: string; detail: string; url: string; recording?: string; site?: string; hls?: boolean; audioUrl?: string; audioLabel?: string };
+export type Channel = { id: string; name: string; detail: string; url: string; recording?: string; site?: string; hls?: boolean; audioUrl?: string; audioLabel?: string; route?: string };
 
 const quranGo = (slug: string) => 'https://qurango.net/radio/' + slug;
 
