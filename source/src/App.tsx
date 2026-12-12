@@ -4,6 +4,7 @@ import {notice, surahs} from './quran';
 import {pages, juzs} from './mushafData';
 import {readerVoices} from './reciterCatalog';
 import {hadiths} from './hadith';
+import {dailyHadiths} from './dailyHadith';
 import {storyEpisodes} from './storyEpisodes';
 import {countryCodes} from './countryCodes';
 import {mediaCatalog} from './mediaCatalog';
@@ -120,6 +121,19 @@ function useRadioEngine() {
             onError: (e: React.SyntheticEvent<T>) => {if(e.currentTarget===player.current&&e.currentTarget.error&&intended.current){clearConnect();if(playbackTarget.current?.live)reconnect(e.currentTarget);else fail('تعذر فتح التسجيل داخل الصفحة.');}},
         };
     }
+    useEffect(()=>{
+        if(!('mediaSession' in navigator))return;
+        const session=navigator.mediaSession;
+        const tryHandler=(action:MediaSessionAction,fn:MediaSessionActionHandler|null)=>{try{session.setActionHandler(action,fn);}catch{}};
+        if(!current||status==='idle'||status==='failed'){
+            session.metadata=null;session.playbackState='none';return;
+        }
+        if(typeof MediaMetadata!=='undefined')session.metadata=new MediaMetadata({title:current.name,artist:'ELGAMAL RADIO'});
+        session.playbackState=playing?'playing':'paused';
+        tryHandler('play',()=>{const active=player.current;if(!active)return;intended.current=true;void active.play().catch(()=>{intended.current=false;});});
+        tryHandler('pause',stop);tryHandler('stop',stopFully);
+        return()=>{tryHandler('play',null);tryHandler('pause',null);tryHandler('stop',null);session.metadata=null;session.playbackState='none';};
+    },[current,playing,status]);
     return { audio, video, current, source, status, error, showVideo, speed, sleepMin, playing, playback, setPlayback, start, stop, stopFully, clear, pauseForAdhan, sleep, setSpeed, setError, playerEvents };
 }
 const RadioCtx = createContext<ReturnType<typeof useRadioEngine> | null>(null);
@@ -512,19 +526,20 @@ function QuranSurah({initial}:{initial:number}) {
 /* ---------------- اليومية: حديث + أذكار + مسبحة + ملاحظات ---------------- */
 
 type CustomHadith = { id: string; title: string; text: string; book: string; url: string };
-function localDay(d: Date) { return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); }
 function Hadith() {
     const edit = useContext(EditCtx);
     const [custom, setCustom, saved] = useLocalState<CustomHadith[]>('yr-hadiths.v1', []);
-    const all = [...hadiths, ...custom];
-    const [today, setToday] = useState(() => new Date());
-    useEffect(() => { const update = () => setToday(new Date()); const timer = window.setInterval(update, 15000); document.addEventListener('visibilitychange', update); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', update); }; }, []);
-    const [offset, setOffset] = useState(0);
+    const all = [...dailyHadiths, ...custom];
+    const {date}=usePrayers(1000);
+    const dayIndex=Math.floor(cityCalendarDay(date).getTime()/86400000);
+    const dailyIndex=((dayIndex % dailyHadiths.length)+dailyHadiths.length)%dailyHadiths.length;
+    const [selected,setSelected]=useState<number|null>(null);
+    const [shareStatus,setShareStatus]=useState('');
     const [form, setForm] = useState({ title: '', text: '', book: '' });
     const [editing, setEditing] = useState<string | null>(null);
     const [formErr, setFormErr] = useState('');
     const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-    const i = ((localDay(today) + offset) % all.length + all.length) % all.length;
+    const i = selected!==null&&selected<all.length?selected:dailyIndex;
     const h = all[i];
     const isCustom = 'id' in h;
     function addHadith() {
@@ -535,15 +550,19 @@ function Hadith() {
         const next = editing ? custom.map(x => x.id === editing ? item : x) : [...custom, item];
         if (new TextEncoder().encode(JSON.stringify(next)).length > 15000) { setFormErr('وصلت للحد الأقصى للحفظ. احذف حديثًا مضافًا قبل الإضافة.'); return; }
         setFormErr(''); setEditing(null); setCustom(next);
-        const n = hadiths.length + next.length;
-        setOffset(((hadiths.length + next.findIndex(x=>x.id===item.id) - localDay(today)) % n + n) % n);
+        setSelected(dailyHadiths.length+next.findIndex(x=>x.id===item.id));
         setForm({ title: '', text: '', book: '' });
     }
     function removeHadith(id: string) {
         if (pendingDelete !== id) { setPendingDelete(id); return; }
         if (!saved.ready) return;
         setCustom(custom.filter(x => x.id !== id));
-        setPendingDelete(null); setOffset(0);
+        setPendingDelete(null); setSelected(null);
+    }
+    async function shareHadith(){
+        const text=h.text+'\n'+h.book+('number' in h?' · حديث '+format(h.number as number):'')+(h.url?'\n'+h.url:'');
+        try{if(navigator.share){await navigator.share({title:'حديث اليوم',text});return;}}catch(e){if((e as Error).name==='AbortError')return;}
+        try{await navigator.clipboard.writeText(text);setShareStatus('تم نسخ الحديث ومصدره.');}catch{setShareStatus('لم يتم النسخ. يمكنك تحديد النص ونسخه.');}
     }
     return <>
         {edit && <div className="yr-editbar">أضف أحاديثك مع مصدرها. التغييرات لا تظهر لزوار الرابط. {saved.message}</div>}
@@ -555,12 +574,13 @@ function Hadith() {
             <div className="yr-actions"><FileButton variant="primary" disabled={!saved.ready} onClick={addHadith}>{editing ? 'احفظ التعديل' : 'أضف الحديث'}</FileButton>{editing && <FileButton variant="ghost" onClick={() => {setEditing(null); setForm({title:'',text:'',book:''}); setFormErr('');}}>إلغاء</FileButton>}</div>
             {formErr && <p role="status" className="yr-muted">{formErr}</p>}
         </div>}
-        <article className="yr-reader" aria-live="polite"><div className="yr-label">{offset === 0 ? 'اختيار اليوم' : `من المجموعة · ${format(i + 1)} من ${format(all.length)}`}</div><h3>{h.title}</h3>
+        <article className="yr-reader" aria-live="polite"><div className="yr-label">{selected === null ? 'اختيار اليوم' : `من المجموعة · ${format(i + 1)} من ${format(all.length)}`}</div><h3>{h.title}</h3>
             <blockquote className="yr-script">«{h.text}»</blockquote>
             {'url' in h && h.url ? <TextLink href={h.url}>{h.book} · حديث {'number' in h ? format(h.number as number) : ''}</TextLink> : <Caption>إضافة شخصية · {h.book}</Caption>}
             {edit && isCustom && <div className="yr-actions"><FileButton variant="secondary" compact onClick={() => {setEditing((h as CustomHadith).id); setForm({title:h.title,text:h.text,book:h.book}); setFormErr('');}}>تعديل الحديث</FileButton><FileButton variant="ghost" compact onClick={() => removeHadith((h as CustomHadith).id)}>{pendingDelete === (h as CustomHadith).id ? 'تأكيد الحذف' : 'حذف هذا الحديث'}</FileButton></div>}
         </article>
-        <div className="yr-actions"><FileButton variant="secondary" onClick={() => setOffset((offset + 1) % all.length)}>حديث آخر</FileButton>{offset !== 0 && <FileButton variant="ghost" onClick={() => setOffset(0)}>ارجع لحديث اليوم</FileButton>}</div>
+        <div className="yr-actions"><FileButton variant="secondary" onClick={() => {setShareStatus('');setSelected((i+1)%all.length);}}>حديث آخر</FileButton><FileButton onClick={shareHadith}>شارك الحديث</FileButton>{selected !== null && <FileButton variant="ghost" onClick={() => {setShareStatus('');setSelected(null);}}>ارجع لحديث اليوم</FileButton>}</div>
+        <span role="status">{shareStatus}</span><Caption>٣٦٦ رواية قصيرة من صحيح البخاري. يتغير اختيار اليوم حسب تاريخ المدينة؛ الإضافات الشخصية لا تغيّر ترتيب الأيام.</Caption>
     </>;
 }
 
@@ -717,13 +737,13 @@ function FaithChecklist() {
 }
 function Daily() {
     useEffect(() => {
-        const go = () => { const m = location.hash.match(/[?](tasbih|adhkar|faith)$/); if (m) requestAnimationFrame(() => document.getElementById(m[1])?.scrollIntoView({ block: 'start', behavior: 'instant' })); };
+        const go = () => { const m = location.hash.match(/[?](tasbih|adhkar|faith|hadith)$/); if (m) requestAnimationFrame(() => document.getElementById(m[1])?.scrollIntoView({ block: 'start', behavior: 'instant' })); };
         go(); addEventListener('hashchange', go); return () => removeEventListener('hashchange', go);
     }, []);
     return <>
         <WeekNotes />
         <div id="faith"><FaithChecklist /></div>
-        <section aria-label="حديث اليوم"><p className="yr-label" style={{ fontSize: 16 }}>حديث اليوم</p><Hadith /></section>
+        <section id="hadith" aria-label="حديث اليوم"><p className="yr-label" style={{ fontSize: 16 }}>حديث اليوم</p><Hadith /></section>
         <section id="tasbih" aria-label="المسبحة"><p className="yr-label" style={{ fontSize: 16 }}>المسبحة</p><Tasbih /></section>
         <section id="adhkar" aria-label="الأذكار"><p className="yr-label" style={{ fontSize: 16 }}>الأذكار المقروءة</p><Adhkar /></section>
         <section aria-label="ملاحظاتي"><p className="yr-label" style={{ fontSize: 16 }}>ملاحظاتي</p><Notes /></section>
@@ -1034,7 +1054,7 @@ function AdhanSettings(){
     <FileButton selected={a.soundReady} onClick={()=>a.test(draft.voice)}>{a.soundReady?'جرّب صوت الأذان مرة أخرى':'جرّب وفعّل الصوت لهذه الجلسة'}</FileButton><span role="status">{a.status}</span>
     <label>التذكير قبل الصلاة<select value={draft.lead} onChange={e=>edit({...draft,lead:Number(e.target.value)})}><option value="0">بدون</option><option value="5">٥ دقائق</option><option value="10">١٠ دقائق</option><option value="15">١٥ دقيقة</option></select></label>
     <label>استئناف الراديو<select value={draft.resume} onChange={e=>edit({...draft,resume:Number(e.target.value)})}><option value="0">بعد انتهاء الأذان</option><option value="5">بعد ٥ دقائق إضافية</option><option value="-1">استئناف يدوي</option></select></label>
-    <Caption>الأذان يتبع توقيت المدينة المختارة. اضغط زر تفعيل الصوت بعد فتح الموقع واتركه ظاهرًا حتى موعد الصلاة. على آيفون يمكنك إضافته للشاشة الرئيسية من قائمة المشاركة في Safari؛ حتى بعد التثبيت، لا تعتمد على تشغيل الأذان مع قفل الشاشة أو عند الخروج من التطبيق.</Caption>
+    <Caption>الأذان يتبع توقيت المدينة المختارة. اضغط زر تفعيل الصوت بعد فتح الموقع واتركه ظاهرًا حتى موعد الصلاة. على آيفون يمكنك إضافته للشاشة الرئيسية من قائمة المشاركة في Safari؛ حتى بعد التثبيت، لا تعتمد على تشغيل الأذان مع قفل الشاشة أو عند الخروج من التطبيق. على أندرويد أيضًا، اترك التطبيق ظاهرًا للأذان. قد تستمر التلاوة التي بدأتها مع قفل الشاشة حسب المتصفح والجهاز وإعدادات البطارية.</Caption>
     <div className="yr-actions"><FileButton variant="primary" onClick={()=>{a.save(draft);panel.current?.close();}}>تم وحفظ</FileButton><FileButton onClick={()=>panel.current?.close()}>إلغاء</FileButton></div>
     </div></dialog></>;
 }
@@ -1114,7 +1134,7 @@ function Home() {
         <Link className="yr-ramadan-banner" to="/ramadan">🌙 قسم رمضان · الصيام والإفطار والتراويح والورد اليومي</Link>
         <div className="yr-ref-grid">{board.map(([route,icon,name,detail,badge])=><Link key={route} to={route} className="yr-ref-tile"><small>{badge}</small><span aria-hidden="true">{icon}</span><strong>{name}</strong><p>{detail}</p></Link>)}</div>
         <TodayNote day={localDay}/>
-        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/ramadan','moon','الصيام'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
+        <nav className="yr-quick-pills" aria-label="اختصارات الأقسام">{([['/daily?hadith','notes','حديث اليوم'],['/tawashih','headphones','الإنشاد والتواشيح'],['/daily?tasbih','notes','السبحة'],['/daily?adhkar','mosque','الأذكار'],['/daily?faith','star','يومي الإيماني'],['/qibla','compass','القبلة'],['/ramadan','moon','الصيام'],['/stories','book','القصص'],['/audio-library','headphones','المكتبة الصوتية'],['/times','pin','المواقيت'],['/reciters','headphones','القراء'],['/notebook','notes','المفكرة'],['/alarm','sun','المنبّه']] as const).map(([route,icon,name])=><Link key={route} to={route} className="yr-quick-pill"><Icon name={icon}/>{name}</Link>)}</nav>
     </div>;
 }
 
@@ -1889,4 +1909,4 @@ export function App() {
         </EditCtx.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-    }
+        }
