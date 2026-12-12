@@ -1447,12 +1447,25 @@ function Recitations(){
     <details className="yr-details"><summary>مصدر التلاوات والصور</summary><Caption>التلاوات من <TextLink href="https://www.mp3quran.net/eng/api">MP3 Quran</TextLink>. الصور المتاحة من ويكيميديا كومنز: <TextLink href={portraits['abdulbasit-abdulsamad'][1]}>عبد الباسط</TextLink>، <TextLink href={portraits['mahmoud-husary'][1]}>الحصري</TextLink>، <TextLink href={portraits['mishary-alafasy'][1]}>العفاسي</TextLink>. رمز السماعة بديل عند عدم توفر صورة موثقة.</Caption></details></section>;
 }
 const mediaSections=[['translation','ترجمات المعاني','globe'],['study','التفسير والسيرة والحديث','book'],['dhikr','الأذكار والرقية','mosque'],['mix','تلاوات متنوعة','headphones']] as const;
+type Picker={title:string;urlFor:(n:number)=>Promise<string|null>};
+const onDemandBooks:{group:'translation'|'study';name:string;make:()=>Picker}[]=[
+ {group:'translation',name:'ترجمة المعاني بالإنجليزية · عبد الله بصفر (عند الطلب)',make:()=>({title:'ترجمة المعاني بالإنجليزية · بصفر',urlFor:async n=>'https://cdn.mp3quran.net/translation/en-abdullah-basfar/'+String(n).padStart(3,'0')+'.mp3'})},
+ {group:'translation',name:'ترجمة المعاني بالأردية · عبد الباسط (عند الطلب)',make:()=>({title:'ترجمة المعاني بالأردية · عبد الباسط',urlFor:async n=>'https://cdn.mp3quran.net/translation/ur-abdulbasit-abdulsamad/'+String(n).padStart(3,'0')+'.mp3'})},
+ {group:'study',name:'الخلاصة من تفسير الطبري (عند الطلب)',make:()=>{let items:Promise<{surah:number;position:number;url:string}[]|null>|null=null;
+   const load=()=>items??=fetch('https://api.mp3quran.net/v4/tafsirs/1/items').then(r=>r.ok?r.json():null).then(j=>j?.data??null).catch(()=>null);
+   return {title:'الخلاصة من تفسير الطبري',urlFor:async n=>{const j=await load();return j?.find(x=>x.surah===n&&x.position===1)?.url??null;}};}},
+];
 function AudioLibrary(){
     const engine=useEngine();const [group,setGroup]=useState<typeof mediaSections[number][0]>('translation');const [favoriteOnly,setFavoriteOnly]=useState(false);
     const [fav,setFav]=useLocalState<number[]>('yr-fav-library.v1',[]);const rows=mediaCatalog.filter(([g,,,id])=>g===group&&(!favoriteOnly||fav.includes(id)));const glyph=mediaSections.find(([id])=>id===group)?.[2]??'radio';
+    const engine2=engine;const [picker,setPicker]=useState<Picker|null>(null);const [pickStatus,setPickStatus]=useState('');const surahDlg=useRef<HTMLDialogElement>(null);const [pickerQuery,setPickerQuery]=useState('');
+    function openPicker(make:()=>Picker){setPicker(make());setPickerQuery('');surahDlg.current?.showModal();}
+    async function playSurah(n:number){if(!picker)return;setPickStatus('جارٍ تجهيز الحلقة…');const url=await picker.urlFor(n);if(!url){setPickStatus('تعذر تحميل حلقة هذه السورة الآن.');return;}surahDlg.current?.close();setPickStatus('');engine2.start({id:'od:'+picker.title+':'+n,name:picker.title+' · سورة '+surahs[n-1][1],detail:'عند الطلب',url,route:'/audio-library',isRecording:true},'live');}
     return <section aria-label="المكتبة الصوتية"><h2 className="yr-site-heading">المكتبة الصوتية</h2><div className="yr-actions" role="group" aria-label="أقسام المكتبة الصوتية">{mediaSections.map(([id,n])=><FileButton key={id} selected={id===group} onClick={()=>setGroup(id)}>{n}</FileButton>)}<FileButton selected={favoriteOnly} onClick={()=>setFavoriteOnly(!favoriteOnly)}>المفضلة فقط</FileButton></div>
     <Caption>{format(rows.length)} قناة. تُشغّل القناة داخل التطبيق.</Caption>
     <div className="yr-media-grid">{rows.map(([,name,url,id])=><Tile key={id} name={name} icon={glyph} action={engine.current?.id===`audio:${id}`&&engine.playing?'يعمل الآن':'تشغيل'} choose={()=>engine.start({id:`audio:${id}`,name,detail:'المكتبة الصوتية',url,route:'/audio-library'},'live')} favorite={fav.includes(id)} toggle={()=>setFav(fav.includes(id)?fav.filter(x=>x!==id):[...fav,id])}/>)}</div>
+    <dialog ref={surahDlg} className="yr-menu yr-note-dialog" aria-label={picker?'اختر سورة · '+picker.title:'اختر سورة'}><div className="yr-dialog-inner">{!!picker&&<><div className="yr-side-head"><strong>{picker.title}</strong><FileButton compact variant="ghost" aria-label="إغلاق" onClick={()=>surahDlg.current?.close()}>✕</FileButton></div><input type="search" value={pickerQuery} onChange={e=>setPickerQuery(e.target.value)} placeholder="ابحث باسم السورة أو رقمها" aria-label="ابحث في السور" className="yr-search"/><div className="yr-sura-list">{surahs.map(([n,nm])=>(!pickerQuery||normalize(nm).includes(normalize(pickerQuery))||String(n)===pickerQuery.trim())?<FileButton key={n} compact onClick={()=>playSurah(n)}><bdi>{format(n)}</bdi> {nm}</FileButton>:null)}</div>{pickStatus&&<p role="status">{pickStatus}</p>}</>}</div></dialog>
+    {onDemandBooks.filter(b=>b.group===group).map(b=><div key={b.name} className="yr-dir-tile"><strong>{b.name}</strong><div className="yr-actions"><FileButton compact variant="primary" onClick={()=>openPicker(b.make)}>اختر السورة أو الحلقة</FileButton></div></div>)}
     {group==='study'&&<div className="yr-actions"><Link className="file-button" to="/stories">قصص الأنبياء · اختر الحلقة والراوي</Link></div>}
     {engine.current?.route==='/audio-library'&&engine.error&&<p role="status" className="yr-copy">{engine.error}</p>}
     <Caption>البث من <TextLink href="https://www.mp3quran.net/ar/radios">دليل إذاعات MP3 Quran</TextLink>. الترجمات لمعاني القرآن، وليست بديلًا عن النص العربي.</Caption></section>;
@@ -1972,4 +1985,4 @@ export function App() {
         </DuaPrefsContext.Provider>
         </ThemeCtx.Provider>
     </FileCard>;
-            }
+        }
