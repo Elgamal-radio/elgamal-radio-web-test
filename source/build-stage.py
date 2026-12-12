@@ -1,6 +1,19 @@
+"""Recreate the two source assets split for storage."""
+import base64
 from pathlib import Path
-import re,base64,gzip,textwrap
-p=Path('/downloads/elgamal-web/dist');d=Path('/downloads/elgamal-stage-v3');d.mkdir(exist_ok=True)
-s=(p/'index.html').read_text();js=next((p/'assets').glob('*.js')); css=next((p/'assets').glob('*.css')); jpg=next((p/'assets').glob('*.jpg')); t=js.read_text(); data='data:image/jpeg;base64,'+base64.b64encode(jpg.read_bytes()).decode();t=t.replace(f'new URL("{jpg.name}",import.meta.url).href','"'+data+'"');t=re.sub(r'</script',r'<\\/script',t,flags=re.I);s=re.sub(r'\s*<script[^>]*src="[^"]+"[^>]*></script>','',s);s=re.sub(r'\s*<link[^>]+rel="stylesheet"[^>]*>','',s);s=s.replace('</head>','<meta name="robots" content="noindex"><style>\n'+css.read_text()+'\n</style>\n</head>');s=s.replace('</body>','<script type="module">\n'+t+'\n</script>\n</body>');b=base64.b64encode(gzip.compress(s.encode(),mtime=0)).decode();print(len(b));N=(len(b)+149999)//150000
-for i in range(0,len(b),150000):(d/f'home-{i//150000+1}.txt').write_text('\n'.join(textwrap.wrap(b[i:i+150000],100)))
-r=Path('/downloads/elgamal-stage/bootstrap.html').read_text().replace('app-${n}.txt','home-${n}.txt').replace('[1,2,3,4]',str(list(range(1,N+1)))).replace('<meta name="robots"', '<meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests"><meta name="robots"');(d/'index.html').write_text(r)
+
+ROOT = Path(__file__).resolve().parent
+
+
+def prepare():
+    src = ROOT / 'src'
+    parts = [(src / f'quran.ts.part{i}').read_bytes() for i in range(1, 7)]
+    # GitHub's web editor adds a line ending to intermediate parts; it is not Quran text.
+    text = b''.join(p.removesuffix(b'\n') for p in parts[:-1]) + parts[-1]
+    (src / 'quran.ts').write_bytes(text)
+    (src / 'photos' / 'cover.jpg').write_bytes(base64.b64decode((src / 'photos' / 'cover.jpg.base64').read_bytes()))
+
+
+if __name__ == '__main__':
+    prepare()
+    print('Source assets ready. Run npm ci, then npm run build.')
