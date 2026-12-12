@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RASED GIS - أوامر العمل</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+body{background:#0A1628;color:#fff;padding-bottom:90px}
+.top{background:#12233F;padding:14px;border-bottom:3px solid #FF7A00;position:sticky;top:0;z-index:20}
+.logo{font-size:24px;font-weight:900}.logo span{color:#FF7A00}
+.top p{color:#B8C6D9;font-size:12px}
+.search{margin:12px;background:#162E4D;border:1px solid #2A4A73;border-radius:14px;padding:10px;display:flex;gap:8px}
+.search input{flex:1;background:#0A1628;border:1px solid #2A4A73;color:#fff;padding:13px;border-radius:10px;font-size:15px}
+.search button{background:#FF7A00;border:none;padding:12px 16px;border-radius:10px;font-weight:900;color:#fff;cursor:pointer}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr;gap:8px;padding:0 12px}
+.stat{background:#162E4D;border:1px solid #2A4A73;border-radius:14px;padding:12px;text-align:center;cursor:pointer}
+.stat.active{border:2px solid #FF7A00;background:#2A1A00}
+.stat b{font-size:22px;display:block}
+.stat span{font-size:11px;color:#B8C6D9}
+.sec{padding:14px 12px 4px;font-weight:900;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.sec small{color:#FFB800;cursor:pointer}
+.card{background:#162E4D;border:1px solid #2A4A73;border-radius:18px;padding:14px;margin:10px 12px}
+input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #2A4A73;background:#0A1628;color:#fff;margin:5px 0;font-size:14px}
+label{font-size:12px;color:#FFB800;font-weight:700;display:block;margin-top:8px}
+.btn{background:#FF7A00;border:none;padding:13px;border-radius:12px;font-weight:900;color:#fff;width:100%;cursor:pointer;margin:6px 0}
+.btn2{background:#0A1628;border:1px solid #FF7A00;color:#fff;padding:11px;border-radius:10px;font-weight:700;width:100%;cursor:pointer}
+.btn-green{background:#00C853;border:none;padding:12px;border-radius:10px;font-weight:900;color:#fff;width:100%;cursor:pointer}
+.btn-red{background:#D32F2F;border:none;padding:12px;border-radius:10px;font-weight:900;color:#fff;width:100%;cursor:pointer}
+.tableWrap{overflow:auto;margin:10px 12px;background:#162E4D;border:1px solid #2A4A73;border-radius:14px}
+table{width:100%;min-width:900px;border-collapse:collapse;font-size:13px}
+th,td{padding:10px;border-bottom:1px solid #2A4A73;text-align:right;white-space:nowrap}
+th{background:#0A1628;color:#FFB800;cursor:pointer}
+th small{display:block;color:#8A9BB5;font-size:10px}
+td input,td select{background:#0A1628;border:1px solid #2A4A73;padding:8px;font-size:13px}
+.filterRow td{background:#0F2038}
+.pill{padding:4px 10px;border-radius:20px;font-size:11px;font-weight:700}
+.pill.orange{background:#4A2200;color:#FFB800}
+.pill.green{background:#003E1A;color:#7CFF9A}
+.pill.blue{background:#0A2A4A;color:#7CC4FF}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:#0A1628;border-top:1px solid #2A4A73;display:flex;justify-content:space-around;padding:10px 0;z-index:50}
+.bottom div{text-align:center;color:#8A9BB5;font-size:11px;cursor:pointer}
+.bottom div.active{color:#FF7A00;font-weight:900}
+.bottom div span{font-size:22px;display:block}
+.modal{position:fixed;top:0;left:0;right:0;bottom:0;background:#000000D9;z-index:100;display:none;padding:16px;overflow:auto}
+.modal .in{background:#12233F;border:1px solid #2A4A73;border-radius:18px;padding:16px;max-width:520px;margin:auto}
+</style>
+</head>
+<body>
+<div class="top"><div style="display:flex;justify-content:space-between"><div class="logo">📡 RASED <span>GIS</span> - راصد</div><div style="background:#FF7A00;padding:4px 10px;border-radius:20px;font-size:12px;font-weight:700">MANAGER / مدير</div></div><p>Work Orders - أوامر العمل - Arc Pro - Electricity / الكهرباء</p></div>
+
+<div id="homePage">
+<div class="search"><input id="searchInput" placeholder="🔍 بحث / Search - رقم الأمر / Order No - رقم التوصيلة / Connection" oninput="render(this.value)"><button onclick="render(document.getElementById('searchInput').value)">بحث / Search</button></div>
+
+<div class="sec">لوحة التحكم / Dashboard - دوس على أي مرحلة تفتح أوامرها</div>
+<div class="stats">
+<div class="stat" id="st1" onclick="filterStage(1)"><b id="c1">0</b><span>مسح / Survey</span></div>
+<div class="stat" id="st2" onclick="filterStage(2)"><b id="c2">0</b><span>PDF</span></div>
+<div class="stat" id="st3" onclick="filterStage(3)"><b id="c3">0</b><span>تصميم / Design</span></div>
+<div class="stat" id="st4" onclick="filterStage(4)"><b id="c4">0</b><span>تسليم / Delivery</span></div>
+<div class="stat" id="st5" onclick="filterStage(5)"><b id="c5">0</b><span>تم / Done</span></div>
+</div>
+<div style="text-align:center;margin:6px"><button onclick="filterStage(0)" style="background:#0A1628;color:#FFB800;border:1px solid #FF7A00;padding:8px 16px;border-radius:20px;cursor:pointer">عرض الكل / Show All</button> <span id="filterLabel" style="color:#FFB800;font-size:13px"></span></div>
+
+<div class="sec">جدول أوامر العمل / Work Orders Table - زي Excel <small onclick="addRow()">+ صف جديد / Add Row</small></div>
+<div style="padding:0 12px;display:flex;gap:8px;flex-wrap:wrap">
+<button onclick="pasteExcel()" style="background:#00C853;border:none;color:#fff;padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer">📋 لصق من Excel / Paste from Excel</button>
+<button onclick="copyTable()" style="background:#0A1628;border:1px solid #FF7A00;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer">📋 نسخ الجدول / Copy Table</button>
+<button onclick="exportExcel()" style="background:#0A1628;border:1px solid #FFB800;color:#FFB800;padding:10px 14px;border-radius:10px;cursor:pointer">📊 تصدير Excel / Export</button>
+<button onclick="openDeleteCol()" style="background:#D32F2F;border:none;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer">🗑️ حذف عمود / Delete Column</button>
+</div>
+<div class="tableWrap"><table id="mainTable">
+<thead><tr id="headRow"></tr></thead>
+<tbody id="bodyRows"></tbody>
+</table></div>
+<textarea id="pasteArea" placeholder="الصق هنا من Excel - انسخ صفوف كتير مرة واحدة، كل خلية هتروح مكانها / Paste many rows from Excel here" rows="3" style="margin:0 12px;width:calc(100% - 24px)"></textarea>
+<button class="btn-green" onclick="saveAll()">💾 حفظ / Save - أنا اللي أقول مش اتوماتيك</button>
+<p style="text-align:center;color:#7CFF9A;font-size:13px" id="saveMsg"></p>
+
+<div class="sec">تفاصيل أمر العمل / Order Details</div>
+<div id="ordersList"></div>
+<div class="card"><b>📄 تقرير اتوماتيك / Automatic Report</b><p style="color:#B8C6D9;font-size:13px">بيطلع من اللي عملتوه - مين مسح ومين صمم</p><button class="btn" onclick="go('reportPage')">📄 عرض التقرير / View Report</button></div>
+</div>
+
+<div id="addPage" style="display:none">
+<div class="sec">➕ أمر عمل جديد / New Work Order</div>
+<div class="card">
+<label>رقم الأمر / Order No *</label><input id="oNo" placeholder="2026-105">
+<label>رقم التوصيلة / Connection No</label><input id="oConn" placeholder="884512">
+<label>المكان / الحي / Location</label><input id="oPlace" placeholder="أبها - المنسك / Abha - Mansak">
+<label>المسح بواسطة / Survey By</label><select id="oSurveyBy"><option>أحمد / Ahmed</option><option>محمد / Mohamed</option><option>خالد / Khaled</option><option>أنا / Me</option></select>
+<label>PDF بواسطة / PDF By</label><select id="oPdfBy"><option>أحمد / Ahmed</option><option>محمد / Mohamed</option><option>خالد / Khaled</option><option>أنا / Me</option></select>
+<label>التصميم بواسطة / Design By</label><select id="oDesignBy"><option>أنا / Me</option><option>أحمد / Ahmed</option><option>محمد / Mohamed</option><option>خالد / Khaled</option></select>
+<label>التسليم بواسطة / Delivery By</label><select id="oDeliveryBy"><option>أنا / Me</option><option>أحمد / Ahmed</option><option>محمد / Mohamed</option></select>
+<label>ملاحظات / Notes</label><textarea id="oNote" rows="3" placeholder="اكتب ملاحظات أمر العمل هنا..."></textarea>
+<button class="btn-green" onclick="addOrder()">💾 حفظ / Save Order</button>
+</div>
+</div>
+
+<div id="teamPage" style="display:none">
+<div class="sec">👥 الفريق / Team - شغال دلوقتي</div>
+<div class="card"><p style="color:#FFB800;font-weight:700">🔐 المدير بس اللي يضيف / Only Manager</p>
+<label>الاسم / Name</label><input id="uName" placeholder="أحمد / Ahmed">
+<label>الوظيفة / Job</label><select id="uRole"><option>مساح / Surveyor</option><option>كهربائي / Electrician</option><option>مصمم / Designer</option></select>
+<label>كلمة السر / Password</label><input id="uPass" placeholder="1111">
+<button class="btn-green" onclick="addUser()">💾 حفظ / Save - إضافة شخص</button>
+</div>
+<div id="teamList"></div>
+</div>
+
+<div id="reportPage" style="display:none">
+<div class="sec">📄 تقرير / Report</div>
+<div class="card"><label>من تاريخ / From</label><input type="date" id="fromDate"><label>إلى تاريخ / To</label><input type="date" id="toDate"><button class="btn" onclick="makeReport()">توليد التقرير / Generate</button><div id="reportRes" style="line-height:1.9;font-size:14px;margin-top:10px"></div><button class="btn2" onclick="window.print()">🖨️ طباعة / Print PDF</button></div>
+</div>
+
+<div class="modal" id="colModal"><div class="in"><h3>حذف عمود / Delete Column</h3><p style="color:#B8C6D9;font-size:13px">اختار العمود اللي عاوز تحذفه، مش هيتحذف بالغلط</p><div id="colList"></div><button class="btn2" onclick="closeModal()">إلغاء / Cancel</button></div></div>
+<div class="modal" id="headModal"><div class="in"><h3 id="headTitle">تعديل العمود</h3><label>اسم العمود الجديد / New Title</label><input id="newHead"><button class="btn-green" onclick="saveHead()">💾 حفظ / Save</button><button class="btn-red" onclick="deleteThisCol()">🗑️ حذف العمود ده / Delete This Column</button><button class="btn2" onclick="closeModal()">إلغاء</button></div></div>
+
+<div class="bottom"><div class="active" onclick="go('homePage',this)"><span>🏠</span>أوامر / Orders</div><div onclick="go('addPage',this)"><span>➕</span>أمر جديد / Add</div><div onclick="go('teamPage',this)"><span>👥</span>الفريق / Team</div><div onclick="go('reportPage',this)"><span>📄</span>تقرير / Report</div></div>
+
+<script>
+let cols=["رقم الأمر / Order No","رقم التوصيلة / Connection","المكان / Location","المسح بواسطة / Survey By","PDF بواسطة / PDF By","التصميم بواسطة / Design By","المرحلة / Stage","ملاحظات / Notes"];
+let orders=[
+{no:"2026-105",conn:"884512",place:"أبها - المنسك",survey:"أحمد",pdf:"محمد",design:"أنا",stage:1,note:"فيلا - مستعجل",date:"2026-12-10"},
+{no:"2026-104",conn:"884510",place:"أبها - العزيزية",survey:"محمد",pdf:"أحمد",design:"أنا",stage:2,note:"PDF اترفع",date:"2026-12-09"},
+{no:"2026-103",conn:"884509",place:"خميس - المركز",survey:"أحمد",pdf:"أحمد",design:"خالد",stage:3,note:"تصميم على Arc Pro",date:"2026-12-08"},
+{no:"2026-102",conn:"884505",place:"الرياض - الشمال",survey:"خالد",pdf:"خالد",design:"أنا",stage:4,note:"اتسلم للكهرباء",date:"2026-12-05"},
+{no:"2026-101",conn:"884500",place:"أبها - الوادي",survey:"محمد",pdf:"محمد",design:"أنا",stage:5,note:"تم",date:"2026-12-01"},
+];
+let team=[{name:"أحمد / Ahmed",role:"مساح / Surveyor"},{name:"محمد / Mohamed",role:"مساح / Surveyor"},{name:"خالد / Khaled",role:"مصمم / Designer"}];
+let currentFilter=0, currentSearch="", editCol=-1;
+let stageNames=["مسح / Survey","PDF","تصميم / Design","تسليم / Delivery","تم / Done"];
+function go(id,el){['homePage','addPage','teamPage','reportPage'].forEach(p=>{let e=document.getElementById(p);if(e)e.style.display='none';});document.getElementById(id).style.display='block';document.querySelectorAll('.bottom div').forEach(d=>d.classList.remove('active'));if(el)el.classList.add('active');window.scrollTo(0,0);}
+function closeModal(){document.querySelectorAll('.modal').forEach(m=>m.style.display='none');}
+function filterStage(s){currentFilter=s;document.querySelectorAll('.stat').forEach(el=>el.classList.remove('active'));if(s>0)document.getElementById('st'+s).classList.add('active');document.getElementById('filterLabel').innerText=s===0?'':('عرض: '+stageNames[s-1]);render(currentSearch);}
+function render(search=""){
+currentSearch=search;
+let list=orders.filter(o=>{if(currentFilter>0 && o.stage!==currentFilter) return false;let txt=(o.no+o.conn+o.place+o.survey+o.pdf+o.design+o.note).toLowerCase();return txt.includes(search.toLowerCase());});
+[1,2,3,4,5].forEach(s=>{document.getElementById('c'+s).innerText=orders.filter(o=>o.stage===s).length;});
+document.getElementById('headRow').innerHTML=cols.map((c,i)=>`<th onclick="openHead(${i})">${c}<small>دوس للتعديل / Click to edit</small></th>`).join('');
+let filterRow=`<tr class="filterRow">${cols.map((c,i)=>`<td><input placeholder="فلترة / Filter..." oninput="filterByCol(${i},this.value)"></td>`).join('')}</tr>`;
+document.getElementById('bodyRows').innerHTML=filterRow+list.map((o,idx)=>`<tr><td><input value="${o.no}" onchange="updateOrder(${orders.indexOf(o)},'no',this.value)"></td><td><input value="${o.conn}" onchange="updateOrder(${orders.indexOf(o)},'conn',this.value)"></td><td><input value="${o.place}" onchange="updateOrder(${orders.indexOf(o)},'place',this.value)"></td><td><select onchange="updateOrder(${orders.indexOf(o)},'survey',this.value)"><option ${o.survey==='أحمد'?'selected':''}>أحمد</option><option ${o.survey==='محمد'?'selected':''}>محمد</option><option ${o.survey==='خالد'?'selected':''}>خالد</option><option ${o.survey==='أنا'?'selected':''}>أنا</option></select></td><td><select onchange="updateOrder(${orders.indexOf(o)},'pdf',this.value)"><option ${o.pdf==='أحمد'?'selected':''}>أحمد</option><option ${o.pdf==='محمد'?'selected':''}>محمد</option><option ${o.pdf==='خالد'?'selected':''}>خالد</option><option ${o.pdf==='أنا'?'selected':''}>أنا</option></select></td><td><select onchange="updateOrder(${orders.indexOf(o)},'design',this.value)"><option ${o.design==='أحمد'?'selected':''}>أحمد</option><option ${o.design==='محمد'?'selected':''}>محمد</option><option ${o.design==='خالد'?'selected':''}>خالد</option><option ${o.design==='أنا'?'selected':''}>أنا</option></select></td><td><select onchange="updateOrder(${orders.indexOf(o)},'stage',this.value)"><option value="1" ${o.stage===1?'selected':''}>مسح</option><option value="2" ${o.stage===2?'selected':''}>PDF</option><option value="3" ${o.stage===3?'selected':''}>تصميم</option><option value="4" ${o.stage===4?'selected':''}>تسليم</option><option value="5" ${o.stage===5?'selected':''}>تم</option></select></td><td><input value="${o.note}" onchange="updateOrder(${orders.indexOf(o)},'note',this.value)"></td></tr>`).join('');
+document.getElementById('ordersList').innerHTML=list.map(o=>`<div class="card"><div style="display:flex;justify-content:space-between"><h3>أمر #${o.no} - ${o.conn}</h3><span class="pill ${o.stage===5?'green':o.stage===1?'orange':'blue'}">${stageNames[o.stage-1]}</span></div><small>المكان: ${o.place}<br>المسح: ${o.survey} | PDF: ${o.pdf} | التصميم: ${o.design}<br>ملاحظات: ${o.note} | التاريخ: ${o.date}</small><button class="btn2" onclick="nextStage('${o.no}')">➡️ نقل للمرحلة التالية: ${o.stage<5?stageNames[o.stage]:'تم'}</button><button class="btn-red" style="margin-top:6px" onclick="deleteOrder('${o.no}')">🗑️ مسح / Delete Order</button></div>`).join('') || '<div class="card">مفيش أوامر في المرحلة دي</div>';
+document.getElementById('teamList').innerHTML=team.map(t=>`<div class="card"><b>${t.name}</b><small>${t.role}</small></div>`).join('');
+}
+function filterByCol(col,val){let inputs=document.querySelectorAll('#bodyRows tr:not(.filterRow)');inputs.forEach(tr=>{let cell=tr.children[col];if(!cell) return;let v=cell.querySelector('input,select')?.value||'';tr.style.display=v.toLowerCase().includes(val.toLowerCase())?'':'none';});}
+function updateOrder(i,key,val){if(key==='stage') orders[i][key]=parseInt(val); else orders[i][key]=val;document.getElementById('saveMsg').innerText='فيه تعديل - دوس حفظ / Save عشان يتحفظ';}
+function nextStage(no){let o=orders.find(x=>x.no===no);if(o&&o.stage<5){o.stage++;render(currentSearch);}}
+function deleteOrder(no){if(!confirm('متأكد تمسح أمر '+no+' ؟ / Are you sure?')) return;orders=orders.filter(o=>o.no!==no);render(currentSearch);}
+function addRow(){orders.unshift({no:"",conn:"",place:"",survey:"أحمد",pdf:"محمد",design:"أنا",stage:1,note:"",date:new Date().toISOString().slice(0,10)});render(currentSearch);}
+function addOrder(){let no=document.getElementById('oNo').value;if(!no) return alert('اكتب رقم الأمر / Enter Order No');orders.unshift({no:no,conn:document.getElementById('oConn').value,place:document.getElementById('oPlace').value,survey:document.getElementById('oSurveyBy').value.split(' / ')[0],pdf:document.getElementById('oPdfBy').value.split(' / ')[0],design:document.getElementById('oDesignBy').value.split(' / ')[0],stage:1,note:document.getElementById('oNote').value,date:new Date().toISOString().slice(0,10)});render();alert('تم الحفظ / Saved');go('homePage');}
+function addUser(){let n=document.getElementById('uName').value;if(!n) return alert('اكتب الاسم / Enter Name');team.push({name:n,role:document.getElementById('uRole').value});render(currentSearch);alert('اتضاف / Added: '+n);}
+function saveAll(){localStorage.setItem('rased_orders',JSON.stringify(orders));document.getElementById('saveMsg').innerText='✅ تم الحفظ / Saved - '+orders.length+' أمر';}
+function pasteExcel(){let txt=document.getElementById('pasteArea').value;if(!txt) return alert('انسخ من Excel والصق هنا الأول');let lines=txt.trim().split('\n');lines.forEach(line=>{let cells=line.split('\t');if(cells.length<2) cells=line.split(',');if(cells.length>=2){orders.unshift({no:cells[0]||'',conn:cells[1]||'',place:cells[2]||'',survey:cells[3]||'أحمد',pdf:cells[4]||'محمد',design:cells[5]||'أنا',stage:1,note:cells[7]||'',date:new Date().toISOString().slice(0,10)});}});document.getElementById('pasteArea').value='';render(currentSearch);alert('تم لصق '+lines.length+' صف من Excel');}
+function copyTable(){let txt=orders.map(o=>[o.no,o.conn,o.place,o.survey,o.pdf,o.design,stageNames[o.stage-1],o.note].join('\t')).join('\n');navigator.clipboard.writeText(txt);alert('اتنسخ الجدول / Copied');}
+function exportExcel(){let csv="Order No,Connection,Location,Survey By,PDF By,Design By,Stage,Notes\n"+orders.map(o=>[o.no,o.conn,o.place,o.survey,o.pdf,o.design,stageNames[o.stage-1],o.note].join(',')).join('\n');let blob=new Blob([csv],{type:'text/csv'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rased-gis.csv';a.click();}
+function openHead(i){editCol=i;document.getElementById('headTitle').innerText='تعديل: '+cols[i];document.getElementById('newHead').value=cols[i];document.getElementById('headModal').style.display='block';}
+function saveHead(){if(editCol>=0) cols[editCol]=document.getElementById('newHead').value;closeModal();render(currentSearch);}
+function deleteThisCol(){if(!confirm('متأكد تحذف العمود ده؟ / Delete this column?')) return;cols.splice(editCol,1);closeModal();render(currentSearch);}
+function openDeleteCol(){document.getElementById('colList').innerHTML=cols.map((c,i)=>`<button class="btn2" style="margin:4px 0" onclick="if(confirm('تحذف ${c} ؟')){cols.splice(${i},1);closeModal();render();}">🗑️ ${c}</button>`).join('');document.getElementById('colModal').style.display='block';}
+function makeReport(){let total=orders.length;let done=orders.filter(o=>o.stage===5).length;document.getElementById('reportRes').innerHTML=`<b>RASED GIS - تقرير / Report</b><br>التاريخ: ${new Date().toLocaleDateString()}<br><br>إجمالي الأوامر / Total: <b>${total}</b><br>تم / Done: <b>${done}</b><br><br><b>التفاصيل / Details:</b><br>${orders.map(o=>`#${o.no} - مسح: ${o.survey} - PDF: ${o.pdf} - تصميم: ${o.design} - ${stageNames[o.stage-1]}`).join('<br>')}`;}
+render();
+</script>
+</body>
+</html>
