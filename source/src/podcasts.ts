@@ -389,3 +389,91 @@ export const podcastShows = [
   ]
  }
 ];
+
+export const sermonTopics = {
+ "الصلاة": [
+  [
+   "الصلاة عماد الدين - عبد الرحمن السديس",
+   "https://audio.islamweb.net/audio/info/28210",
+   "https://audio.islamweb.net/audio/download/28210"
+  ],
+  [
+   "الصلاة - سعد البريك",
+   "https://audio.islamweb.net/audio/info/1759",
+   "https://audio.islamweb.net/audio/download/1759"
+  ],
+  [
+   "مكانة الصلاة في الإسلام - عبد الله حماد الرسي",
+   "https://audio.islamweb.net/audio/info/24415",
+   "https://audio.islamweb.net/audio/download/24415"
+  ]
+ ],
+ "الزكاة": [
+  [
+   "فريضة الزكاة في الإسلام - محمد بن صالح العثيمين",
+   "https://audio.islamweb.net/audio/info/113107",
+   "https://audio.islamweb.net/audio/download/113107"
+  ],
+  [
+   "أهمية أداء الزكاة - إبراهيم الدويش",
+   "https://audio.islamweb.net/audio/info/430761",
+   "https://audio.islamweb.net/audio/download/430761"
+  ],
+  [
+   "الزكاة - عبد الله الجلالي",
+   "https://audio.islamweb.net/audio/info/4409",
+   "https://audio.islamweb.net/audio/download/4409"
+  ]
+ ],
+ "الصدقة": [
+  [
+   "فضل الصدقة - أبو إسحاق الحويني",
+   "https://audio.islamweb.net/audio/info/87460",
+   "https://audio.islamweb.net/audio/download/87460"
+  ],
+  [
+   "فضل الصدقة - أحمد سعيد الفودعي",
+   "https://audio.islamweb.net/audio/info/439910",
+   "https://audio.islamweb.net/audio/download/439910"
+  ],
+  [
+   "شرح الترغيب والترهيب - الترغيب في الصدقة والحث عليها - أحمد حطيبة",
+   "https://audio.islamweb.net/audio/info/184674",
+   "https://audio.islamweb.net/audio/download/184674"
+  ]
+ ],
+ "فضل السنن": [
+  [
+   "فضل النوافل - نبيل العوضي",
+   "https://audio.islamweb.net/audio/info/320562",
+   "https://audio.islamweb.net/audio/download/320562"
+  ],
+  [
+   "شرح الترغيب والترهيب - الترغيب في صلاة النافلة في البيوت - أحمد حطيبة",
+   "https://audio.islamweb.net/audio/info/184640",
+   "https://audio.islamweb.net/audio/download/184640"
+  ],
+  [
+   "شرح سنن النسائي- كتاب قيام الليل وتطوع النهار - باب الحث على الصلاة في البيوت والفضل في ذلك - عبد المحسن العباد",
+   "https://audio.islamweb.net/audio/info/352029",
+   "https://audio.islamweb.net/audio/download/352029"
+  ]
+ ],
+ "فضل الصيام": [
+  [
+   "فضل الصيام - نبيل العوضي",
+   "https://audio.islamweb.net/audio/info/26930",
+   "https://audio.islamweb.net/audio/download/26930"
+  ],
+  [
+   "شرح كتاب الجامع لأحكام الصيام وأعمال رمضان - متى فرض الصيام وفضل صوم رمضان - أحمد حطيبة",
+   "https://audio.islamweb.net/audio/info/184430",
+   "https://audio.islamweb.net/audio/download/184430"
+  ],
+  [
+   "الصيام فضائله وأحكامه - صالح بن فوزان الفوزان",
+   "https://audio.islamweb.net/audio/info/424854",
+   "https://audio.islamweb.net/audio/download/424854"
+  ]
+ ]
+} as const;
