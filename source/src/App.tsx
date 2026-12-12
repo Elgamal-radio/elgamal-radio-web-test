@@ -1583,6 +1583,20 @@ function AudioLibrary(){
     <Caption>البث من <TextLink href="https://www.mp3quran.net/ar/radios">دليل إذاعات MP3 Quran</TextLink>. الترجمات لمعاني القرآن، وليست بديلًا عن النص العربي.</Caption></section>;
 }
 
+const videoLessons:{show:string;artist:string;items:[string,string][];playlist?:string}[]=[
+ {show:'فاهم · تذوق العبادات',artist:'د. أحمد العربي',playlist:'PLSFJcWy6euuDj6XSqBM-MmKhCyrXK_ywv',items:[]},
+ {show:'دروس أمجد سمير',artist:'أمجد سمير',items:[['-uTVAQc_Exg','منزلة التفكر · الدرس الثاني'],['X35X4a2E1-M','منزلة التفكر · الدرس الأول'],['8I319dwApPU','وتحسبونه هينا · حادثة الإفك ٢'],['2SRqTCd3UkY','بل هو خير لكم · حادثة الإفك ١'],['H6eSb1eQcTc','منزلة المحاسبة · الدرس الثاني'],['tle7HHrKkPg','منزلة المحاسبة · الدرس الأول'],['rsyja8usgKc','غض البصر · الدرس الثاني'],['PmpfSBNnKAo','غض البصر · الدرس الأول']]},
+];
+function VideoLessons(){
+    const engine=useEngine();const [active,setActive]=useState<string|null>(null);const [vid,setVid]=useState<[string,string]|null>(null);
+    useEffect(()=>{if(engine.status==='loading'||engine.status==='playing'){setActive(null);setVid(null);}},[engine.status]);
+    const src=vid?'https://www.youtube-nocookie.com/embed/'+vid[0]+'?rel=0':active?'https://www.youtube-nocookie.com/embed/videoseries?list='+active+'&rel=0':'';
+    return <div className="yr-card"><h3>دروس مرئية</h3><p className="yr-copy">دروس مصوّرة من قنواتها الرسمية على YouTube تُعرض داخل الصفحة.</p>
+    {videoLessons.map(v=><div className="yr-inshad-row" key={v.show}><span><strong>{v.show}</strong><br/><small>{v.artist}</small></span><div className="yr-actions">{v.playlist&&<FileButton compact selected={active===v.playlist&&!vid} onClick={()=>{if(active===v.playlist){setActive(null);setVid(null);return;}engine.stopFully();setActive(v.playlist!);setVid(null);}}>{active===v.playlist&&!vid?'اقفل المشغّل':'سلسلة كاملة'}</FileButton>}{v.items.length>0&&<FileButton compact onClick={()=>{if(vid){setVid(null);setActive(null);return;}engine.stopFully();setVid(v.items[0]);setActive(null);}}>{vid?'اقفل المشغّل':'افتح الدروس'}</FileButton>}</div></div>)}
+    {vid&&<div className="yr-actions">{videoLessons[1].items.map(([id,t])=><FileButton key={id} compact selected={vid[0]===id} onClick={()=>{engine.stopFully();setVid([id,t]);}}>{t}</FileButton>)}</div>}
+    {(vid||active)&&<div className="yr-inshad-shell"><iframe className="yr-inshad-frame" title={vid?vid[1]:'سلسلة فاهم'} src={src} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen sandbox="allow-scripts allow-same-origin allow-presentation"/><Caption>{vid?'دروس أمجد سمير · قناته الرسمية':'فاهم بودكاست · القناة الرسمية'}</Caption></div>}
+    </div>;
+}
 function PodcastsPage(){
     const engine=useEngine();
     const [showId,setShow]=useState(podcastShows[0].id);
@@ -1594,6 +1608,7 @@ function PodcastsPage(){
       <div className="yr-actions" role="group" aria-label="البرامج">{podcastShows.map(x=><FileButton key={x.id} selected={x.id===show.id} onClick={()=>setShow(x.id)}>{x.name}</FileButton>)}</div>
       <div className="yr-podcast-list">{show.episodes.map((ep,i)=><div className="yr-note yr-pod-ep" key={ep.url}><span>{ep.title}</span><FileButton compact variant="primary" onClick={()=>play(ep,i)}>{engine.current?.id==='pod:'+show.id+':'+i&&engine.playing?'يعمل الآن':'تشغيل'}</FileButton></div>)}</div>
       {status&&<p role="status">{status}</p>}
+      <VideoLessons/>
       <details className="yr-details"><summary>مصدر البرنامج</summary><Caption><TextLink href={show.source}>{show.source.includes('islamweb')?'إسلام ويب - صوتيات الشيخ':show.source.includes('anchor')?'بودكاست تلاوات نادرة':show.source.includes('spreaker')?'بودكاست قصص القرآن':'بودكاست السيرة النبوية - طارق السويدان'}</TextLink>. التسجيلات تُشغّل من مصدرها الرسمي ولا تُنسَخ.</Caption></details>
     </section>;
 }
